@@ -1,0 +1,162 @@
+# =============================================================================
+# ha/clock-forecast.yaml — forecast data for the SD-Pro clock weather pages
+# =============================================================================
+# Creates ONE entity: sensor.sd_clock_forecast ("Clock forecast"), a
+# trigger-based template sensor that
+#
+#   - every 30 minutes (at :00 and :30), and once right after Home Assistant
+#     starts,
+#   - calls weather.get_forecasts (type: daily and type: hourly) for the
+#     weather entity configured below,
+#   - stores the results as two STRING attributes:
+#
+#     daily  = up to 3 rows (today + the next 2 days), rows joined with "|",
+#              fields within a row joined with ";":
+#        datetime;condition;tmax;tmin;temp;rain_probability;rain_mm
+#     hourly = up to 8 rows (the next 8 hours, starting at the current hour):
+#        datetime;condition;temp
+#
+# Field rules (the clock's C++ parser depends on them — keep them stable):
+#   - datetime: "YYYY-MM-DD HH:MM:SS" in your Home Assistant local time (the
+#     forecast entry's own timestamp, converted to local time; <= 24 chars).
+#   - condition: the weather condition string EXACTLY as Home Assistant
+#     returns it (e.g. partlycloudy, clear-night) — the clock maps it to
+#     icons/sky.
+#   - numbers: rounded integers, no units, no decimals (the clock parses them
+#     with strtol into a 16-bit int). A field the weather integration does not
+#     provide, or provides as null, stays EMPTY between the semicolons
+#     ("hidden, not faked"). Empty fields are NEVER dropped: rows are
+#     positional, so every row keeps all of its fields.
+#   - both attributes are ALWAYS present; they are empty strings when there is
+#     no forecast data (e.g. the weather entity is unavailable — the fetch
+#     then fails quietly and is retried at the next 30-minute tick).
+#
+# The clock firmware (sd-pro-clock.yaml) reads these two attributes through
+# the ESPHome homeassistant text_sensor platform (fc_daily / fc_hourly).
+# Nothing else is needed on the clock side.
+#
+# INSTALL
+#   Paste this whole file into configuration.yaml, or save it as e.g.
+#   packages/clock-forecast.yaml and enable packages under `homeassistant:`.
+#   If configuration.yaml already contains a `template:` key, merge this
+#   block into it (a package file adds the block automatically).
+#   After "Check configuration" + reload/restart, the entity appears. Its
+#   first refresh runs right after HA start (or at the next full/half hour);
+#   verify the two attributes under Developer Tools > States >
+#   sensor.sd_clock_forecast. The sensor STATE is only an informational
+#   entry count — the clock reads the attributes, not the state.
+#
+# NOTE: the weather entity must support daily and/or hourly forecasts (most
+# weather integrations set up via the UI do). If it supports only one of the
+# two, that attribute stays empty while the other still works.
+# =============================================================================
+
+template:
+  # ---------------------------------------------------------------------------
+  # >>> The ONE line most owners need to change: your weather entity. <<<
+  # (e.g. weather.forecast_home, weather.met_no, weather.openweathermap, ...)
+  # ---------------------------------------------------------------------------
+  - variables:
+      fc_weather_entity: weather.forecast_home
+
+    # Refresh every 30 minutes, and once right after Home Assistant starts.
+    triggers:
+      - trigger: time_pattern
+        minutes: "/30"
+      - trigger: homeassistant
+        event: start
+
+    actions:
+      # Fetch the daily forecast. continue_on_error: when the weather entity
+      # is unavailable (or does not support this forecast type) the fetch
+      # fails, but the sensor still re-renders — with empty attributes — and
+      # the hourly fetch below still runs. The response is keyed by entity id:
+      # {weather.forecast_home: {forecast: [...]}}.
+      - alias: "Clock forecast: fetch daily forecast"
+        action: weather.get_forecasts
+        continue_on_error: true
+        data:
+          type: daily
+        target:
+          entity_id: "{{ fc_weather_entity }}"
+        response_variable: fc_daily_raw
+      # Fetch the hourly forecast (same error handling).
+      - alias: "Clock forecast: fetch hourly forecast"
+        action: weather.get_forecasts
+        continue_on_error: true
+        data:
+          type: hourly
+        target:
+          entity_id: "{{ fc_weather_entity }}"
+        response_variable: fc_hourly_raw
+
+    sensor:
+      - name: "Clock forecast"
+        unique_id: sd_clock_forecast
+        # Keeps the entity id exactly sensor.sd_clock_forecast (the clock's
+        # contract) even though the friendly name is "Clock forecast".
+        default_entity_id: sensor.sd_clock_forecast
+        # Informational only: how many raw forecast entries arrived. The
+        # clock reads the daily/hourly attributes below, not the state.
+        state: >-
+          {%- set dresp = fc_daily_raw if fc_daily_raw is mapping else {} -%}
+          {%- set hresp = fc_hourly_raw if fc_hourly_raw is mapping else {} -%}
+          {%- set d = (dresp.get(fc_weather_entity, {}).get("forecast") or []) | length -%}
+          {%- set h = (hresp.get(fc_weather_entity, {}).get("forecast") or []) | length -%}
+          {{ d }} daily / {{ h }} hourly entries
+        # ---------------------------------------------------------------------
+        # daily: up to 3 rows (today + next 2 days) joined with "|":
+        #   datetime;condition;tmax;tmin;temp;rain_probability;rain_mm
+        # Mapping from the weather.get_forecasts (type: daily) entries:
+        #   tmax             <- temperature          (the higher temperature)
+        #   tmin             <- templow
+        #   temp             <- apparent_temperature (feels-like; the clock's
+        #                  current layouts do not use this daily field — swap
+        #                  it for `temperature` here if you ever want that)
+        #   rain_probability <- precipitation_probability
+        #   rain_mm          <- precipitation
+        # Rows with an unusable datetime, or dated before today, are skipped;
+        # entries are kept in the order the weather entity returns them.
+        # ---------------------------------------------------------------------
+        attributes:
+          daily: >-
+            {%- macro fc_dt(ts) -%}{{ ts | timestamp_custom("%Y-%m-%d %H:%M:%S", true, "") }}{%- endmacro -%}
+            {%- macro fc_int(v) -%}{{ v | round(0, "common", default="") }}{%- endmacro -%}
+            {%- set resp = fc_daily_raw if fc_daily_raw is mapping else {} -%}
+            {%- set raw = resp.get(fc_weather_entity, {}).get("forecast") or [] -%}
+            {%- set today = now() | as_timestamp | timestamp_custom("%Y-%m-%d", true, "") -%}
+            {%- set ns = namespace(rows=[]) -%}
+            {%- for e in raw -%}
+            {%- if ns.rows | length < 3 and e is mapping -%}
+            {%- set ts = e.get("datetime", none) | as_timestamp(default=none) -%}
+            {%- if ts is not none and ts | timestamp_custom("%Y-%m-%d", true, "") >= today -%}
+            {%- set row = fc_dt(ts) ~ ";" ~ (e.get("condition", none) | default("", true)) ~ ";" ~ fc_int(e.get("temperature", none)) ~ ";" ~ fc_int(e.get("templow", none)) ~ ";" ~ fc_int(e.get("apparent_temperature", none)) ~ ";" ~ fc_int(e.get("precipitation_probability", none)) ~ ";" ~ fc_int(e.get("precipitation", none)) -%}
+            {%- set ns.rows = ns.rows + [row] -%}
+            {%- endif -%}
+            {%- endif -%}
+            {%- endfor -%}
+            {{ ns.rows | join("|") }}
+          # ---------------------------------------------------------------------
+          # hourly: up to 8 rows (the next 8 hours, starting at the current
+          # hour) joined with "|":  datetime;condition;temp
+          # (temp <- temperature). Rows before the current hour, or with an
+          # unusable datetime, are skipped; entries are kept in the order
+          # returned.
+          # ---------------------------------------------------------------------
+          hourly: >-
+            {%- macro fc_dt(ts) -%}{{ ts | timestamp_custom("%Y-%m-%d %H:%M:%S", true, "") }}{%- endmacro -%}
+            {%- macro fc_int(v) -%}{{ v | round(0, "common", default="") }}{%- endmacro -%}
+            {%- set resp = fc_hourly_raw if fc_hourly_raw is mapping else {} -%}
+            {%- set raw = resp.get(fc_weather_entity, {}).get("forecast") or [] -%}
+            {%- set h0 = (now() | as_timestamp) // 3600 * 3600 -%}
+            {%- set ns = namespace(rows=[]) -%}
+            {%- for e in raw -%}
+            {%- if ns.rows | length < 8 and e is mapping -%}
+            {%- set ts = e.get("datetime", none) | as_timestamp(default=none) -%}
+            {%- if ts is not none and ts >= h0 -%}
+            {%- set row = fc_dt(ts) ~ ";" ~ (e.get("condition", none) | default("", true)) ~ ";" ~ fc_int(e.get("temperature", none)) -%}
+            {%- set ns.rows = ns.rows + [row] -%}
+            {%- endif -%}
+            {%- endif -%}
+            {%- endfor -%}
+            {{ ns.rows | join("|") }}

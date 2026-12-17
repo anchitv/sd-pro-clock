@@ -1,0 +1,1295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sky and fun backgrounds: animated previews</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#141619;color:#d5d9dd;font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1200px;margin:0 auto;padding:22px 24px 70px}
+h1{font-size:22px;margin:0 0 4px;color:#fff}
+h2{font-size:18px;margin:36px 0 6px;padding-top:18px;border-top:1px solid #2a2e34;color:#fff}
+h3{font-size:14px;margin:22px 0 8px;color:#e8eaed}
+p{margin:6px 0}
+.lead{color:#b5bbc1;margin:0 0 14px}
+.muted{color:#9aa1a8}
+.bar{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;background:#1c1f23;border:1px solid #2c3036;border-radius:6px;padding:9px 12px;position:sticky;top:0;z-index:10}
+.bar label{display:inline-flex;gap:6px;align-items:center}
+select,button,input[type=number]{background:#262a30;color:#e6e8ea;border:1px solid #3a4048;border-radius:4px;padding:4px 8px;font:inherit}
+button{cursor:pointer}
+button.on{background:#3b4452}
+input[type=number]{width:64px}
+canvas{display:block;image-rendering:pixelated;image-rendering:crisp-edges;background:#000}
+.c2{width:480px;height:480px}
+.c1{width:240px;height:240px}
+.ops{font:12px/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#a9c2d8;margin:0 0 5px}
+.ops b{color:#e3eef8;font-weight:600}
+.ops .det{display:block;color:#7f93a6}
+.main{display:flex;flex-wrap:wrap;gap:22px;align-items:flex-start}
+.side{flex:1;min-width:260px;max-width:520px}
+.side .row{margin:0 0 12px}
+.side input[type=range]{width:100%}
+.tag{display:inline-block;min-width:2.8em;padding:1px 6px;margin-right:6px;border-radius:3px;background:#e8eaed;color:#111;font-weight:700;font-size:12.5px;text-align:center}
+.grid{display:flex;flex-wrap:wrap;gap:20px 16px}
+figure{margin:0}
+figcaption{font-size:12.5px;color:#c8cdd2;margin-top:5px;max-width:480px}
+figcaption .ops{margin:2px 0 0}
+.fun{display:flex;flex-wrap:wrap;gap:26px 24px}
+.fun figcaption{max-width:480px}
+table{border-collapse:collapse;font-size:12.5px;margin:8px 0 14px;width:100%}
+th,td{border-bottom:1px solid #2a2e34;padding:5px 8px;text-align:left;vertical-align:top}
+th{color:#e8eaed;font-weight:600;background:#1c1f23}
+td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+footer{margin-top:40px;padding-top:18px;border-top:1px solid #2a2e34;color:#b5bbc1}
+code{font-size:12px;color:#c9d6e2}
+</style>
+</head>
+<body>
+<main>
+<h1>Sky and fun backgrounds: animated previews</h1>
+<p class="lead">Pick one sky look (1-B variants if you made any) and which fun backgrounds to include (any of 2-1..2-8)</p>
+<p class="muted">This round has one sky look, <b>1-B realistic sky</b>, shown for all 14 conditions and 6 times of day, and eight fun backgrounds, <b>2-1</b> to <b>2-8</b>. No extra 1-B variants were made. Every frame is computed in JavaScript with the integer per-pixel algorithm planned for the clock (RGB565 output, 4 strips of 60 rows), then shown at 2&times; or 1&times; with pixelated scaling.</p>
+
+<div class="bar">
+  <label>fps <select id="fps"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>8</option></select></label>
+  <button id="pause">Pause</button>
+  <label><input type="checkbox" id="ovl" checked> Clock overlay</label>
+  <label title="Text and icon drawn a second time in black at +1,+1 before the coloured pass"><input type="checkbox" id="shadow" checked> 1 px text shadow</label>
+  <label title="Ordered Bayer 4x4 dithering before RGB565 quantisation"><input type="checkbox" id="dither" checked> Bayer 4&times;4 dither</label>
+  <span class="muted" id="status">loading font&hellip;</span>
+</div>
+
+<h2><span class="tag">1-B</span>Realistic sky</h2>
+<div class="main">
+  <figure>
+    <div class="ops" id="mainOps"></div>
+    <canvas id="mainCanvas" class="c2" width="240" height="240"></canvas>
+    <figcaption id="mainCap"></figcaption>
+  </figure>
+  <div class="side">
+    <div class="row"><label>Condition <select id="cond"></select></label></div>
+    <div class="row">
+      <label for="el">Sun elevation: <b id="elv"></b> <span class="muted" id="elband"></span></label>
+      <input type="range" id="el" min="-18" max="60" step="0.5" value="55">
+    </div>
+    <div class="row"><button id="now">now</button> <label>latitude <input type="number" id="lat" value="40" min="-66" max="66" step="1">&deg;</label>
+      <div class="muted" style="font-size:12.5px;margin-top:4px">"now" computes the sun elevation from this computer's clock and date. Longitude is taken from the time zone, so expect a few degrees of error, more during daylight saving time.</div></div>
+    <div class="row muted" style="font-size:12.5px">The sun sits on the right edge and the moon in the top-left corner, both away from the text. Their height follows the elevation. Below about &minus;9&deg; the glow follows the moon instead of the sun. Clouds drift with slow per-frame offsets. Rain, flakes, hail and lightning depend on the frame time, so at 1&ndash;4 fps they jump the way they will on the clock.</div>
+  </div>
+</div>
+
+<h3>All 14 conditions, live, 1&times; (midday, sun elevation 55&deg;; clear-night at &minus;14&deg;)</h3>
+<div class="grid" id="condGrid"></div>
+
+<h3>Partly cloudy across 6 times of day, 1&times;</h3>
+<div class="grid" id="timeGrid"></div>
+
+<h2>Fun backgrounds (no weather data)</h2>
+<p class="muted">Each runs with the no-weather Digital overlay. Pick any number of 2-1..2-8.</p>
+<div class="fun" id="funGrid"></div>
+
+<footer>
+<h3>Hardware rules these previews follow</h3>
+<p id="rules"></p>
+<h3>Per-option cost (from the same code that draws the canvases)</h3>
+<div id="opsTable"></div>
+<h3>Licences</h3>
+<p>Weather icons: Material Design Icons by Pictogrammers, Apache License 2.0. Font: Roboto, SIL Open Font License 1.1, embedded here as base64 WOFF2.</p>
+</footer>
+</main>
+<script>
+'use strict';
+/* =====================================================================
+   Background engine. Integer per-pixel maths, written in the shape of the
+   planned C++ (ESP32-C2, 4 strips of 60 rows, RGB565 output).
+   Rules used everywhere below:
+   - Inner pixel loops use only integer add/sub/shift/and/or/compare,
+     one occasional integer multiply, and typed-array lookups.
+   - Float is used only per frame or at "build time" (table generation).
+     Per-row work is integer, except where a comment says "per row float".
+   - Every pixel goes through a per-row palette of NL levels x 4 x-phases,
+     which already contains the Bayer 4x4 dither for this row (y&3).
+   ===================================================================== */
+const W = 240, H = 240, STRIP = 60;
+const BAYER4 = new Uint8Array([0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]);
+const OPT = { dither: true };
+
+/* ---------- helpers (build time / per frame only) ---------- */
+function mulberry(seed) { let a = seed >>> 0; return function () { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function ihash(n) { n = (n ^ 61) ^ (n >>> 16); n = Math.imul(n, 9); n ^= n >>> 4; n = Math.imul(n, 0x27d4eb2d); n ^= n >>> 15; return n >>> 0; }
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+function smooth(e0, e1, x) { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); }
+function hex(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+function scl(a, f) { return [a[0] * f, a[1] * f, a[2] * f]; }
+function lum(c) { return 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]; }
+function sat(c, s) { const l = lum(c); return mix([l, l, l], c, s); }
+function keyInterp(keys, x) { // keys: [[x, value...]] numeric or colour arrays
+  if (x <= keys[0][0]) return keys[0].slice(1);
+  for (let i = 1; i < keys.length; i++) if (x <= keys[i][0]) {
+    const a = keys[i - 1], b = keys[i], t = (x - a[0]) / (b[0] - a[0]);
+    return a.slice(1).map((v, j) => Array.isArray(v) ? mix(v, b[j + 1], t) : v + (b[j + 1] - v) * t);
+  }
+  return keys[keys.length - 1].slice(1);
+}
+
+/* ---------- flash tables (generated here = "build time") ---------- */
+const FLASH = {};   // name -> bytes as stored on the device
+function flash(name, bytes, arr) { FLASH[name] = bytes; return arr; }
+
+function perlinTile(w, h, cell, seed) {
+  const gw = Math.max(1, Math.round(w / cell)), gh = Math.max(1, Math.round(h / cell));
+  const R = mulberry(seed), GX = new Float32Array(gw * gh), GY = new Float32Array(gw * gh);
+  for (let i = 0; i < gw * gh; i++) { const a = R() * Math.PI * 2; GX[i] = Math.cos(a); GY[i] = Math.sin(a); }
+  const out = new Float32Array(w * h), cx = w / gw, cy = h / gh;
+  for (let y = 0; y < h; y++) {
+    const fy = (y + 0.5) / cy, iy = Math.floor(fy), ty = fy - iy, sy = ty * ty * ty * (ty * (ty * 6 - 15) + 10), j0 = (iy % gh) * gw, j1 = ((iy + 1) % gh) * gw;
+    for (let x = 0; x < w; x++) {
+      const fx = (x + 0.5) / cx, ix = Math.floor(fx), tx = fx - ix, sx = tx * tx * tx * (tx * (tx * 6 - 15) + 10), i0 = ix % gw, i1 = (ix + 1) % gw;
+      const a = GX[j0 + i0] * tx + GY[j0 + i0] * ty, b = GX[j0 + i1] * (tx - 1) + GY[j0 + i1] * ty;
+      const c = GX[j1 + i0] * tx + GY[j1 + i0] * (ty - 1), d = GX[j1 + i1] * (tx - 1) + GY[j1 + i1] * (ty - 1);
+      const ab = a + (b - a) * sx, cd = c + (d - c) * sx; out[y * w + x] = ab + (cd - ab) * sy;
+    }
+  }
+  return out;
+}
+function equalise(f) {
+  const n = f.length, ord = Array.from({ length: n }, (_, i) => i).sort((a, b) => f[a] - f[b]);
+  const e = new Float32Array(n); for (let r = 0; r < n; r++) e[ord[r]] = (r + 0.5) / n; return e;
+}
+function fbm(w, h, octs, seed) { // octs: [cell, amp, billow]
+  const f = new Float32Array(w * h);
+  octs.forEach(([c, a, b], o) => { const n = perlinTile(w, h, c, seed + o * 17); for (let i = 0; i < f.length; i++) f[i] += a * (b ? 0.3 - Math.abs(n[i]) : n[i]); });
+  return f;
+}
+
+/* T1: cumulus texture 256x128, byte = density(4 bits) << 4 | sun-light(4 bits).
+   Light is baked by marching toward a sun on the right of the screen (+u, -v). */
+const T1W = 256, T1H = 128;
+const T1 = flash('T1 cloud 256x128 (density4|light4)', T1W * T1H, new Uint8Array(T1W * T1H));
+(function () {
+  const e = equalise(fbm(T1W, T1H, [[64, 1, 0], [32, .55, 0], [16, .36, 1], [8, .2, 1], [4, .11, 1], [2, .05, 0]], 11));
+  const dx = 0.92, dy = -0.40;
+  for (let y = 0; y < T1H; y++) for (let x = 0; x < T1W; x++) {
+    let s = 0;
+    for (let k = 1; k <= 8; k++) {
+      const sx = Math.round(x + dx * k * 2.4), sy = Math.round(y + dy * k * 2.4);
+      s += Math.max(0, e[((sy % T1H + T1H) % T1H) * T1W + ((sx % T1W + T1W) % T1W)] - 0.5);
+    }
+    const i = y * T1W + x, L = Math.exp(-s * 1.7);
+    const D = clamp(Math.floor(e[i] * 16 + ((ihash(i) & 255) / 256 - 0.5) * 0.3), 0, 15);
+    const Lq = clamp(Math.floor(L * 15 + 0.5 + ((ihash(i + 99991) & 255) / 256 - 0.5) * 0.45), 0, 15);
+    T1[i] = (D << 4) | Lq;
+  }
+})();
+
+/* T2: general fBm 128x128, 8-bit (stratus scud, fog, cirrus, nebula, water, aurora rays). */
+const T2W = 128, T2H = 128;
+const T2 = flash('T2 fBm 128x128 8-bit', T2W * T2H, new Uint8Array(T2W * T2H));
+(function () {
+  const e = equalise(fbm(T2W, T2H, [[32, 1, 0], [16, .5, 0], [8, .28, 0], [4, .15, 0], [2, .07, 0]], 501));
+  for (let i = 0; i < e.length; i++) T2[i] = clamp(Math.floor(e[i] * 256 + ((ihash(i + 7) & 255) / 256 - 0.5) * 0.8), 0, 255);
+})();
+
+/* RAIN: 128x64 streak tile. byte = streak id (7 bits, even) | tail bit.
+   Density is chosen per condition by an id threshold (RMAP). */
+const RW = 128, RH = 64;
+const RAIN = flash('RAIN streak tile 128x64', RW * RH, new Uint8Array(RW * RH));
+(function () {
+  const R = mulberry(77);
+  for (let s = 0; s < 230; s++) {
+    const id = (2 + Math.floor(R() * 253)) & 0xFE, x0 = Math.floor(R() * RW), y0 = Math.floor(R() * RH), len = 5 + Math.floor(R() * 9);
+    for (let k = 0; k < len; k++) {
+      const y = (y0 + k) % RH, x = ((x0 - (k >> 2)) % RW + RW) % RW, tail = k < len * 0.45 ? 1 : 0;
+      if (RAIN[y * RW + x] === 0) RAIN[y * RW + x] = id | tail;
+    }
+  }
+})();
+
+const SIN = flash('SIN 256 x int8', 256, new Int8Array(256));
+for (let i = 0; i < 256; i++) SIN[i] = Math.round(127 * Math.sin(i * Math.PI / 128));
+
+/* Star list: x, y, magnitude, twinkle phase (4 bytes each). */
+const NSTAR = 170;
+const STX = new Uint8Array(NSTAR), STY = new Uint8Array(NSTAR), STM = new Uint8Array(NSTAR), STP = new Uint8Array(NSTAR);
+flash('star list 170 x 4 B', NSTAR * 4, null);
+(function () {
+  const R = mulberry(4242);
+  for (let i = 0; i < NSTAR; i++) { STX[i] = Math.floor(R() * 240); STY[i] = Math.floor(Math.pow(R(), 1.35) * 236); STM[i] = Math.floor(40 + Math.pow(R(), 3.2) * 215); STP[i] = Math.floor(R() * 256); }
+})();
+
+/* Sun sprite 31x31 alpha (disc r=5.6 with AA limb + short bloom). */
+const SUNA = flash('sun sprite 31x31 alpha', 961, new Uint8Array(961));
+for (let y = 0; y < 31; y++) for (let x = 0; x < 31; x++) {
+  const r = Math.hypot(x - 15, y - 15);
+  const disc = clamp(5.9 - r, 0, 1), bloom = 0.75 * Math.exp(-Math.pow(Math.max(0, r - 5) / 3.2, 2)) + 0.25 * Math.exp(-Math.max(0, r - 5) / 5);
+  SUNA[y * 31 + x] = Math.round(255 * clamp(Math.max(disc, bloom * (r > 15 ? 0 : 1) * (1 - r / 16)), 0, 1));
+}
+/* Moon sprite 19x19: luminance + alpha (waxing gibbous, maria from T2). */
+const MOONL = new Uint8Array(361), MOONA = new Uint8Array(361);
+flash('moon sprite 19x19 lum+alpha', 722, null);
+for (let y = 0; y < 19; y++) for (let x = 0; x < 19; x++) {
+  const dx = (x - 9) / 8.2, dy = (y - 9) / 8.2, r = Math.hypot(dx, dy), i = y * 19 + x;
+  const a = clamp((1 - r) * 8.2 + 0.5, 0, 1);
+  const z = Math.sqrt(Math.max(0, 1 - r * r));
+  const mar = T2[(40 + y * 2) * T2W + 30 + x * 2] / 255;
+  let l = 0.92 - 0.3 * smooth(0.55, 0.8, mar) - 0.12 * (1 - z);
+  const term = smooth(-0.75, -0.45, dx * 1 + (1 - z) * 0.0);   // dark limb on the left
+  l = l * (0.12 + 0.88 * term);
+  MOONL[i] = Math.round(255 * clamp(l, 0, 1)); MOONA[i] = Math.round(255 * a);
+}
+
+/* ---------- per-row palette ---------- */
+const MAXL = 32;
+function levelSet() { return { n: 16, R: new Int16Array(MAXL), G: new Int16Array(MAXL), B: new Int16Array(MAXL), A: new Int16Array(MAXL), Hw: new Int16Array(MAXL), M: new Uint8Array(MAXL) }; }
+function setLevel(L, k, col, alpha, hazeW, mode) { L.R[k] = Math.round(col[0]); L.G[k] = Math.round(col[1]); L.B[k] = Math.round(col[2]); L.A[k] = Math.round(alpha * 256); L.Hw[k] = Math.round((hazeW || 0) * 256); L.M[k] = mode || 0; }
+const SKYR = new Int16Array(H), SKYG = new Int16Array(H), SKYB = new Int16Array(H), HZ = new Int16Array(H), ROWA = new Int16Array(H);
+const FR = { hc: [0, 0, 0], fla: 0, fc: [255, 255, 255] }; // haze colour, flash amount (0..256), flash colour
+const PAL = new Uint16Array(MAXL * 4);
+function rowPal(y, L) {   // integer only; ~72 ops per level (4 dithered phases)
+  const sr = SKYR[y], sg = SKYG[y], sb = SKYB[y], hz = HZ[y], ra = ROWA[y], bo = (y & 3) << 2;
+  const hr = FR.hc[0], hg = FR.hc[1], hb = FR.hc[2], fla = FR.fla, fr = FR.fc[0], fg = FR.fc[1], fb = FR.fc[2], dith = OPT.dither;
+  for (let k = 0; k < L.n; k++) {
+    let tr = L.R[k], tg = L.G[k], tb = L.B[k];
+    const hw = (hz * L.Hw[k]) >> 8;
+    if (hw) { tr += ((hr - tr) * hw) >> 8; tg += ((hg - tg) * hw) >> 8; tb += ((hb - tb) * hw) >> 8; }
+    let a = L.A[k] + ra; a = a < 0 ? 0 : a > 256 ? 256 : a;
+    let r, g, b;
+    if (L.M[k] === 0) { r = sr + (((tr - sr) * a) >> 8); g = sg + (((tg - sg) * a) >> 8); b = sb + (((tb - sb) * a) >> 8); }
+    else { r = sr + ((tr * a) >> 8); g = sg + ((tg * a) >> 8); b = sb + ((tb * a) >> 8); if (r > 255) r = 255; if (g > 255) g = 255; if (b > 255) b = 255; }
+    if (fla) { r += ((fr - r) * fla) >> 8; g += ((fg - g) * fla) >> 8; b += ((fb - b) * fla) >> 8; }
+    const o = k << 2;
+    for (let p = 0; p < 4; p++) {
+      const t = dith ? BAYER4[bo + p] : 8;
+      let r5 = (r + (t >> 1)) >> 3, g6 = (g + (t >> 2)) >> 2, b5 = (b + (t >> 1)) >> 3;
+      if (r5 > 31) r5 = 31; if (g6 > 63) g6 = 63; if (b5 > 31) b5 = 31;
+      PAL[o | p] = (r5 << 11) | (g6 << 5) | b5;
+    }
+  }
+}
+function setSkyRows(fn) { for (let y = 0; y < H; y++) { const c = fn(y / (H - 1), y); SKYR[y] = clamp(Math.round(c[0]), 0, 255); SKYG[y] = clamp(Math.round(c[1]), 0, 255); SKYB[y] = clamp(Math.round(c[2]), 0, 255); } }
+function setRows(arr, fn) { for (let y = 0; y < H; y++) arr[y] = Math.round(fn(y / (H - 1), y)); }
+
+/* ---------- glow: distance-squared -> level table (built per frame, RAM 2 KB) ---------- */
+const GL = new Uint8Array(2048);
+/* Ordered jitter for the glow: the distance squared is multiplied by 256 + k*bayer (per row 4-entry table),
+   so level boundaries are dithered in the same 4x4 pattern as the colours. 1 lookup + 1 multiply per pixel. */
+const MJ = new Int32Array(4);
+function rowMJ(y, k) { const bo = (y & 3) << 2; for (let p = 0; p < 4; p++) MJ[p] = 256 + (OPT.dither ? BAYER4[bo + p] : 8) * k; }
+const DB = new Int32Array(4);   // per-row additive Bayer offsets (0..15)*k
+function rowDB(y, k) { const bo = (y & 3) << 2; for (let p = 0; p < 4; p++) DB[p] = (OPT.dither ? BAYER4[bo + p] : 8) * k; }
+function buildGL(shift, NG, base, fn, jk) {  // fn(r) -> 0..1 ; jk = jitter strength used by the kernel
+  const m = 1 + 7.5 * (jk || 0) / 256;
+  for (let i = 0; i < 2048; i++) {
+    const r = Math.sqrt(((i << shift) + (1 << shift) / 2) / m);
+    const f = clamp(fn(r), 0, 1);
+    GL[i] = (base + clamp(Math.floor(f * (NG - 1) + 0.5), 0, NG - 1)) << 2;
+  }
+}
+
+/* ---------- perspective cloud plane (per-row setup, integer per pixel) ---------- */
+function plane(tw, th, s0, dvTop, yh, ox, oy, shear) { return { tw, th, s0, K: dvTop * yh * yh, yh, ox, oy, sh: shear || 0 }; }
+let PR_ROW = 0, PR_U = 0, PR_DU = 0;
+function planeRow(P, y) {           // per row float (allowed); pixel loop is u += du
+  const dist = P.yh - y, s = P.s0 * P.yh / dist;
+  const v = Math.floor(P.K / dist + P.oy);
+  PR_ROW = (((v % P.th) + P.th) % P.th) * P.tw;
+  PR_U = Math.round((P.ox - 120 * s + P.sh * y) * 256);
+  PR_DU = Math.round(s * 256);
+}
+
+/* ---------- 565 helpers for sprites (only a few hundred pixels per frame) ---------- */
+function blend(buf, y0, x, y, r, g, b, a) {   // a: 0..256, ~20 ops per stamped pixel
+  if (a <= 0 || x < 0 || x >= W || y < y0 || y >= y0 + STRIP) return;
+  const i = (y - y0) * W + x, c = buf[i];
+  let cr = (c >> 11) & 31, cg = (c >> 5) & 63, cb = c & 31;
+  if (a > 256) a = 256;
+  cr += (((r >> 3) - cr) * a + 128) >> 8; cg += (((g >> 2) - cg) * a + 128) >> 8; cb += (((b >> 3) - cb) * a + 128) >> 8;
+  buf[i] = (cr << 11) | (cg << 5) | cb;
+}
+function stampSun(buf, y0, cx, cy, col, alpha, vis) {
+  const x0 = cx - 15, ys = cy - 15;
+  for (let j = 0; j < 31; j++) { const y = ys + j; if (y < y0 || y >= y0 + STRIP) continue;
+    for (let i = 0; i < 31; i++) { const a = SUNA[j * 31 + i]; if (!a) continue; const v = vis ? vis(x0 + i, y) : 256; if (v) blend(buf, y0, x0 + i, y, col[0], col[1], col[2], (a * alpha * v) >> 16); } }
+}
+function stampMoon(buf, y0, cx, cy, col, alpha) {
+  for (let j = 0; j < 19; j++) { const y = cy - 9 + j; if (y < y0 || y >= y0 + STRIP) continue;
+    for (let i = 0; i < 19; i++) { const a = MOONA[j * 19 + i]; if (!a) continue; const l = MOONL[j * 19 + i];
+      blend(buf, y0, cx - 9 + i, y, (col[0] * l) >> 8, (col[1] * l) >> 8, (col[2] * l) >> 8, (a * alpha) >> 8); } }
+}
+function stampStars(buf, y0, tms, vis, filter) {   // vis 0..256 global
+  for (let i = 0; i < NSTAR; i++) {
+    const y = STY[i]; if (y < y0 - 1 || y > y0 + STRIP) continue;
+    const x = STX[i];
+    const ph = (STP[i] + ((tms * (24 + (i & 31))) >> 10)) & 255;
+    let a = (STM[i] * (176 + ((SIN[ph] * 80) >> 7))) >> 8;
+    a = (a * vis) >> 8; a = (a * (256 - ((y * y) >> 8))) >> 8;   // horizon extinction
+    if (filter) a = (a * filter(x, y)) >> 8;
+    if (a < 8) continue;
+    const tint = i % 5, r = tint === 0 ? 200 : 236, b = tint === 1 ? 205 : 255;
+    blend(buf, y0, x, y, r, 232, b, a);
+    if (STM[i] > 190) { const a2 = a >> 2; blend(buf, y0, x - 1, y, r, 232, b, a2); blend(buf, y0, x + 1, y, r, 232, b, a2); blend(buf, y0, x, y - 1, r, 232, b, a2); blend(buf, y0, x, y + 1, r, 232, b, a2); }
+  }
+}
+function line(buf, y0, xa, ya, xb, yb, fn) { // Bresenham, fn(x,y) per pixel
+  let dx = Math.abs(xb - xa), dy = -Math.abs(yb - ya), sx = xa < xb ? 1 : -1, sy = ya < yb ? 1 : -1, e = dx + dy;
+  for (;;) { if (ya >= y0 && ya < y0 + STRIP) fn(xa, ya); if (xa === xb && ya === yb) break; const e2 = 2 * e; if (e2 >= dy) { e += dy; xa += sx; } if (e2 <= dx) { e += dx; ya += sy; } }
+}
+
+/* =====================================================================
+   SKY (choice 1-B)
+   ===================================================================== */
+// sun elevation keyframes: el, zenith, horizon, horizon band, glow colour, glow strength, glow radius, cloud lit, cloud shadow, sun disc, star visibility
+const KEYS = [
+  [-18, '#02040b', '#070d1c', '#091021', '#0c1426', 0.00, 90, '#141a28', '#080b13', '#000000', 1.0],
+  [-12, '#040a1b', '#0d1932', '#141f3c', '#232a4a', 0.16, 110, '#1b2336', '#0b101b', '#000000', 0.9],
+  [-8, '#091530', '#21325a', '#3a3c66', '#55436c', 0.34, 125, '#2c3554', '#12182e', '#000000', 0.55],
+  [-4, '#12275a', '#475f95', '#9c7484', '#cf8a6c', 0.55, 135, '#6a6488', '#262b4a', '#000000', 0.12],
+  [-1, '#1e3e78', '#8a88a2', '#e2976e', '#ff9e5c', 0.80, 140, '#df8f6a', '#4a3c5c', '#ff8a3c', 0],
+  [0.5, '#29508e', '#c29e92', '#f3ae72', '#ffae5c', 0.95, 140, '#ffb27a', '#5c4a64', '#ffb060', 0],
+  [4, '#3164a4', '#d2bea8', '#f2c894', '#ffc67c', 0.85, 120, '#ffd09a', '#6d6878', '#ffd890', 0],
+  [8, '#2e66ac', '#c4cdc8', '#e6d8bc', '#ffe0a8', 0.70, 105, '#ffe4c0', '#7a7e8e', '#fff0c8', 0],
+  [15, '#2a64b2', '#b2cce4', '#c8dcec', '#fff2d8', 0.55, 90, '#fff4e6', '#8a94a6', '#fffaf0', 0],
+  [30, '#245fb4', '#a6c6e6', '#bcd6ee', '#fff8ec', 0.45, 80, '#ffffff', '#95a1b3', '#ffffff', 0],
+  [60, '#1c55ac', '#a0c2e6', '#b6d2ee', '#ffffff', 0.40, 70, '#ffffff', '#9ca8ba', '#ffffff', 0],
+].map(k => k.map((v, i) => typeof v === 'string' ? hex(v) : v));
+function skyKey(el) { const v = keyInterp(KEYS, el); return { z: v[0], h: v[1], hb: v[2], glow: v[3], gs: v[4], gr: v[5], lit: v[6], sh: v[7], sun: v[8], stars: v[9] }; }
+const LIGHTK = [[-18, .07], [-12, .09], [-8, .14], [-4, .26], [-1, .42], [2, .6], [8, .8], [20, .95], [60, 1]];
+function lightF(el) { return keyInterp(LIGHTK, el)[0]; }
+function sunPos(el) { const y = Math.round(236 - el * 3.6); const x = y < 140 ? Math.round(211 + (y - 20) / 120 * 17) : 229; return [x, y]; }
+function moonPos(el) { return [20, Math.round(clamp(30 + (el + 14) * 9, 30, 118))]; }
+function skyRowsFrom(K, desat) {
+  setSkyRows((t) => { let c = mix(K.z, K.h, Math.pow(t, 1.55)); c = mix(c, K.hb, Math.pow(t, 7) * 0.85); return desat ? sat(c, desat) : c; });
+}
+function overcastCol(base, el, K) {
+  const lf = lightF(el), warm = 0.32 * smooth(-4, 0, el) * (1 - smooth(4, 12, el));
+  let c = mix(base, [base[0] * K.lit[0] / 255, base[1] * K.lit[1] / 255, base[2] * K.lit[2] / 255], warm);
+  c = mix(c, [base[0] * 1.0, base[1] * 0.85, base[2] * 0.7], warm * 0.6);
+  c = scl(c, lf);
+  const night = 1 - smooth(-10, 0, el), l = lum(c);
+  return mix(c, [l * 0.78, l * 0.92, l * 1.35], night * 0.55);
+}
+const OVC = {
+  cloudy: { L: '#ccd1d8', D: '#7b838e', hz: '#d3d7dc', cov2: .42, v1: 1.3, v2: 3.4 },
+  snowy: { L: '#e2e6ea', D: '#a3abb5', hz: '#e6e9ec', cov2: .30, v1: .8, v2: 2 },
+  hail: { L: '#a3aca8', D: '#454e4b', hz: '#b0b6b3', cov2: .55, v1: 2.2, v2: 6 },
+  lightning: { L: '#4c4f62', D: '#0d0e13', hz: '#5a566c', cov2: .6, v1: 2.6, v2: 7 },
+  exceptional: { L: '#94401f', D: '#140503', hz: '#7e2a10', cov2: .55, v1: 2, v2: -5 },
+  rainy: { L: '#959da7', D: '#4c535e', hz: '#a6acb3' },
+  pouring: { L: '#737a84', D: '#2c323a', hz: '#80868d' },
+  'snowy-rainy': { L: '#aeb5be', D: '#666e78', hz: '#bbc1c7' },
+  'lightning-rainy': { L: '#4e5264', D: '#0e0f14', hz: '#5c586c' },
+};
+
+// shared per-frame LUTs (RAM)
+const LC = new Uint8Array(256), LS = new Uint8Array(256), RMAP = new Uint8Array(256);
+const LV_A = levelSet(), LV_B = levelSet();
+
+/* --- kernels: each renders rows y0..y1 of one strip --- */
+// K_CLEAR: glow from distance-squared table. Inner: d+=dd, dd+=2, shift, min, GL, |x&3, PAL, store
+function kClear(F) {
+  return function (y0, y1, buf) {
+    const L = F.L, sh = F.gsh + 8, sx = F.gx, sy = F.gy, gl = GL, pal = PAL, mj = MJ;
+    for (let y = y0; y < y1; y++) {
+      rowPal(y, L); rowMJ(y, F.jk);
+      const o = (y - y0) * W, dy = y - sy; let d = sx * sx + dy * dy, dd = 1 - 2 * sx;
+      for (let x = 0; x < W; x++) { let i = (d * mj[x & 3]) >> sh; if (i > 2047) i = 2047; buf[o + x] = pal[gl[i] | (x & 3)]; d += dd; dd += 2; }
+    }
+  };
+}
+// K_CLOUD: glow + one cloud texture through LC; cloud wins when LC != 0
+function kCloud(F, tex, mask) {
+  return function (y0, y1, buf) {
+    const L = F.L, sh = F.gsh + 8, sx = F.gx, sy = F.gy, gl = GL, pal = PAL, lc = LC, P = F.P1, mj = MJ;
+    for (let y = y0; y < y1; y++) {
+      rowPal(y, L); planeRow(P, y); rowMJ(y, F.jk);
+      const o = (y - y0) * W, dy = y - sy, row = PR_ROW, du = PR_DU; let d = sx * sx + dy * dy, dd = 1 - 2 * sx, u = PR_U;
+      for (let x = 0; x < W; x++) {
+        let i = (d * mj[x & 3]) >> sh; if (i > 2047) i = 2047;
+        const k = lc[tex[row + ((u >> 8) & mask)]];
+        buf[o + x] = pal[(k ? k : gl[i]) | (x & 3)];
+        d += dd; dd += 2; u += du;
+      }
+    }
+  };
+}
+// K_STRATUS: two layers (T1 coarse, T2 scud) combined through LS
+function kStratus(F) {
+  return function (y0, y1, buf) {
+    const L = F.L, pal = PAL, ls = LS, P1 = F.P1, P2 = F.P2;
+    for (let y = y0; y < y1; y++) {
+      rowPal(y, L);
+      planeRow(P1, y); const r1 = PR_ROW, du1 = PR_DU; let u1 = PR_U;
+      planeRow(P2, y); const r2 = PR_ROW, du2 = PR_DU; let u2 = PR_U;
+      const o = (y - y0) * W;
+      for (let x = 0; x < W; x++) {
+        const a = T1[r1 + ((u1 >> 8) & 255)], b = T2[r2 + ((u2 >> 8) & 127)];
+        buf[o + x] = pal[ls[(a & 0xF0) | (b >> 4)] | (x & 3)];
+        u1 += du1; u2 += du2;
+      }
+    }
+  };
+}
+// K_RAIN: one cloud layer (LC) + rain streak tile (RMAP adds a level block)
+function kRain(F) {
+  return function (y0, y1, buf) {
+    const L = F.L, pal = PAL, lc = LC, rm = RMAP, P1 = F.P1, oy = F.roy, ox = F.rox;
+    for (let y = y0; y < y1; y++) {
+      rowPal(y, L); planeRow(P1, y);
+      const r1 = PR_ROW, du1 = PR_DU, rr = ((y - oy) & 63) << 7; let u1 = PR_U;
+      const o = (y - y0) * W;
+      for (let x = 0; x < W; x++) {
+        const k = lc[T1[r1 + ((u1 >> 8) & 255)]] + rm[RAIN[rr + ((x + ox) & 127)]];
+        buf[o + x] = pal[k | (x & 3)];
+        u1 += du1;
+      }
+    }
+  };
+}
+// K_FOG: two drifting T2 samples summed -> 16 fog levels; per-row fog base in ROWA
+function kFog(F) {
+  return function (y0, y1, buf) {
+    const L = F.L, pal = PAL, P1 = F.P1, P2 = F.P2;
+    for (let y = y0; y < y1; y++) {
+      rowPal(y, L);
+      planeRow(P1, y); const r1 = PR_ROW, du1 = PR_DU; let u1 = PR_U;
+      planeRow(P2, y); const r2 = PR_ROW, du2 = PR_DU; let u2 = PR_U;
+      const o = (y - y0) * W;
+      for (let x = 0; x < W; x++) {
+        const s = T2[r1 + ((u1 >> 8) & 127)] + T2[r2 + ((u2 >> 8) & 127)];
+        buf[o + x] = pal[((s >> 5) << 2) | (x & 3)];
+        u1 += du1; u2 += du2;
+      }
+    }
+  };
+}
+
+/* --- sky setup per condition --- */
+function cloudVis(F, tex, mask) {    // per sprite pixel: is the sun/star behind a cloud? (same mapping as the kernel)
+  return function (x, y) {
+    planeRow(F.P1, y);
+    const u = PR_U + PR_DU * x, k = LC[tex[PR_ROW + ((u >> 8) & mask)]];
+    return k === 0 ? 256 : k === F.edge0 ? 120 : k === F.edge0 + 4 ? 40 : 0;
+  };
+}
+function flashState(tms, frameMs, seed) {   // deterministic lightning schedule
+  const WIN = 2700, w = Math.floor(tms / WIN), h = ihash(w * 31 + seed);
+  if ((h & 3) === 0) return null;
+  const start = w * WIN + 300 + (h >>> 8) % 1700, dur = Math.max(420, frameMs * 1.6), age = tms - start;
+  if (age < 0 || age > dur) return null;
+  return { amt: age < dur * 0.45 ? 1 : 0.45, seed: h };
+}
+function makeBolt(seed) {
+  const R = mulberry(seed), segs = [];
+  function walk(x, y, n, dir, alpha, depth) {
+    for (let i = 0; i < n && y < 236; i++) {
+      const nx = Math.round(x + (R() - 0.5) * 16 + dir * 3), ny = Math.round(y + 7 + R() * 9);
+      segs.push([x, y, nx, ny, alpha]);
+      if (depth < 2 && R() < 0.22) walk(nx, ny, 3 + Math.floor(R() * 4), R() < 0.5 ? -2 : 2, alpha * 0.6, depth + 1);
+      x = nx; y = ny;
+    }
+  }
+  walk(70 + Math.floor(R() * 100), -2, 40, (R() - 0.5) * 0.8, 1, 0);
+  return segs;
+}
+function stampBolt(buf, y0, segs, amt) {
+  for (const [xa, ya, xb, yb, al] of segs) {
+    const a = Math.round(256 * al * amt);
+    line(buf, y0, xa, ya, xb, yb, (x, y) => { blend(buf, y0, x, y, 246, 242, 255, a); blend(buf, y0, x - 1, y, 190, 175, 255, a >> 1); blend(buf, y0, x + 1, y, 190, 175, 255, a >> 1); });
+  }
+}
+function makeFlakes(n, seed) {
+  const R = mulberry(seed), f = [];
+  for (let i = 0; i < n; i++) { const r = R(), s = r < 0.55 ? 1 : r < 0.87 ? 2 : 3; f.push({ x: R() * 240, y: R() * 280, s, v: (10 + 13 * s) * (0.8 + 0.4 * R()), amp: 2 + R() * 5, w: 0.0006 + R() * 0.0012, ph: R() * 6.28 }); }
+  return f;
+}
+const FLAKES = makeFlakes(110, 9), PELLETS = makeFlakes(70, 19);
+function stampSnow(buf, y0, tms, n, light) {
+  const c = light;
+  for (let i = 0; i < n; i++) {
+    const f = FLAKES[i], y = Math.round((f.y + f.v * tms / 1000) % 280) - 20, x = Math.round(((f.x + f.amp * Math.sin(tms * f.w + f.ph) - tms * 0.004 * f.s) % 240 + 240) % 240);
+    if (y < y0 - 2 || y > y0 + STRIP + 1) continue;
+    if (f.s === 1) blend(buf, y0, x, y, c[0], c[1], c[2], 150);
+    else if (f.s === 2) { blend(buf, y0, x, y, c[0], c[1], c[2], 220); blend(buf, y0, x + 1, y, c[0], c[1], c[2], 150); blend(buf, y0, x, y + 1, c[0], c[1], c[2], 150); blend(buf, y0, x + 1, y + 1, c[0], c[1], c[2], 90); }
+    else { blend(buf, y0, x, y, c[0], c[1], c[2], 245); for (const [dx, dy, a] of [[-1, 0, 160], [1, 0, 160], [0, -1, 160], [0, 1, 160], [-1, -1, 70], [1, -1, 70], [-1, 1, 70], [1, 1, 70]]) blend(buf, y0, x + dx, y + dy, c[0], c[1], c[2], a); }
+  }
+}
+function stampHail(buf, y0, tms, c) {
+  for (let i = 0; i < 70; i++) {
+    const f = PELLETS[i], v = 380 + f.v * 6, y = Math.round((f.y + v * tms / 1000) % 280) - 20, x = Math.round(((f.x - y * 0.12) % 240 + 240) % 240);
+    if (y < y0 - 4 || y > y0 + STRIP + 1) continue;
+    blend(buf, y0, x, y, c[0], c[1], c[2], 250); blend(buf, y0, x, y - 1, c[0], c[1], c[2], 150); blend(buf, y0, x, y - 2, c[0], c[1], c[2], 70);
+    if (f.s > 1) { blend(buf, y0, x + 1, y, c[0], c[1], c[2], 200); blend(buf, y0, x + 1, y - 1, c[0], c[1], c[2], 90); }
+  }
+}
+
+const SKY_OPS = {   // hand-counted inner-loop ops (incl. store + loop step), lookups per pixel
+  clear: { inner: 12, lk: 3, flash: ['SIN 256 x int8', 'star list 170 x 4 B', 'sun sprite 31x31 alpha', 'moon sprite 19x19 lum+alpha'], ram: 2048 },
+  cloud: { inner: 18, lk: 5, flash: ['T1 cloud 256x128 (density4|light4)', 'SIN 256 x int8', 'star list 170 x 4 B', 'sun sprite 31x31 alpha'], ram: 2048 + 256 },
+  cirrus: { inner: 18, lk: 5, flash: ['T2 fBm 128x128 8-bit', 'SIN 256 x int8', 'star list 170 x 4 B', 'sun sprite 31x31 alpha'], ram: 2048 + 256 },
+  stratus: { inner: 16, lk: 4, flash: ['T1 cloud 256x128 (density4|light4)', 'T2 fBm 128x128 8-bit'], ram: 256 },
+  rain: { inner: 14, lk: 5, flash: ['T1 cloud 256x128 (density4|light4)', 'RAIN streak tile 128x64'], ram: 512 },
+  fog: { inner: 15, lk: 3, flash: ['T2 fBm 128x128 8-bit', 'sun sprite 31x31 alpha'], ram: 0 },
+};
+
+function setupSky(cond, el, tms, frameMs) {
+  const K = skyKey(el), F = { L: LV_A, gsh: 6, jk: 12, sprites: [], kind: 'clear', extra: '' };
+  const L = F.L; FR.fla = 0; FR.hc = K.h; HZ.fill(0); ROWA.fill(0);
+  const [sx, sy] = sunPos(el), [mx, my] = moonPos(el);
+  const sunUp = el > -0.8;
+  const sunCol = mix(K.sun, [255, 255, 255], 0);
+  const glowFn = (r) => K.gs * (0.6 * Math.exp(-(r * r) / (K.gr * K.gr)) + 0.4 * Math.exp(-r / (K.gr * 0.3)));
+  const starVis = Math.round(256 * K.stars);
+  F.gx = sx; F.gy = sy;
+  const isNight = el < -9;
+  const ovc = OVC[cond];
+
+  if (cond === 'sunny' || cond === 'clear-night') {
+    skyRowsFrom(K);
+    L.n = 16;
+    const moonGlow = cond === 'clear-night' && el < -9;
+    const gcol = moonGlow ? [96, 116, 156] : K.glow;
+    for (let k = 0; k < 16; k++) setLevel(L, k, gcol, k / 15, 0, 0);
+    if (moonGlow) { F.gx = mx; F.gy = my; buildGL(5, 16, 0, (r) => 0.36 * Math.exp(-(r * r) / 900) + 0.22 * Math.exp(-r / 22), F.jk); F.gsh = 5; }
+    else buildGL(6, 16, 0, glowFn, F.jk);
+    F.kernel = kClear(F); F.kind = 'clear';
+    if (starVis > 4) F.sprites.push((b, y0) => stampStars(b, y0, tms, starVis, moonGlow ? (x, y) => { const d = (x - mx) * (x - mx) + (y - my) * (y - my); return d < 400 ? 0 : d < 2500 ? 120 : 256; } : null));
+    if (cond === 'clear-night') { const day = smooth(-6, 4, el); F.sprites.push((b, y0) => stampMoon(b, y0, mx, my, mix([255, 246, 225], [235, 240, 250], day), Math.round(256 * (1 - day * 0.55)))); }
+    if (cond === 'sunny' && sunUp) F.sprites.push((b, y0) => stampSun(b, y0, sx, sy, sunCol, 256, null));
+  } else if (cond === 'partlycloudy' || cond === 'windy') {
+    skyRowsFrom(K);
+    const NG = cond === 'windy' ? 8 : 7, edge0 = NG;
+    L.n = cond === 'windy' ? 16 : 20;
+    for (let k = 0; k < NG; k++) setLevel(L, k, K.glow, k / (NG - 1), 0, 0);
+    buildGL(6, NG, 0, glowFn, F.jk);
+    setRows(HZ, (t) => 256 * t * t);
+    if (cond === 'partlycloudy') {
+      const edgeC = mix(K.sh, K.lit, 0.72);
+      setLevel(L, NG, edgeC, 0.36, .55, 0); setLevel(L, NG + 1, edgeC, 0.7, .55, 0);
+      const ns = L.n - NG - 2;
+      for (let k = 0; k < ns; k++) setLevel(L, NG + 2 + k, mix(K.sh, K.lit, Math.pow(k / (ns - 1), 0.9)), 1, .55, 0);
+      const cover = 0.40, th = 16 * (1 - cover);
+      for (let t = 0; t < 256; t++) {
+        const D = t >> 4, Lt = t & 15, a = smooth(th - 0.8, th + 2.8, D + 0.5);
+        if (a < 0.2) LC[t] = 0; else if (a < 0.5) LC[t] = edge0 << 2; else if (a < 0.8) LC[t] = (edge0 + 1) << 2;
+        else { const dens = clamp((D - th) / (15 - th), 0, 1), s = clamp(Lt / 15 * 0.82 + 0.22 * (1 - dens) - 0.02, 0, 1); LC[t] = (NG + 2 + Math.round(s * (ns - 1))) << 2; }
+      }
+      F.P1 = plane(T1W, T1H, 0.55, 0.42, 480, (tms * 0.0024) % T1W, 0, 0);
+      F.edge0 = edge0 << 2;
+      F.kernel = kCloud(F, T1, 255); F.kind = 'cloud';
+      const vis = cloudVis(F, T1, 255);
+      if (starVis > 4) F.sprites.push((b, y0) => stampStars(b, y0, tms, starVis, vis));
+      if (sunUp) F.sprites.push((b, y0) => stampSun(b, y0, sx, sy, sunCol, 256, vis));
+    } else {
+      const cc = mix(K.lit, [255, 255, 255], 0.35);
+      for (let k = 0; k < 8; k++) setLevel(L, NG + k, cc, 0.07 + 0.6 * Math.pow(k / 7, 1.2), .5, 0);
+      for (let t = 0; t < 256; t++) { const c = smooth(0.42, 1.0, t / 255); LC[t] = c < 0.05 ? 0 : (NG + Math.min(7, Math.floor(c * 8))) << 2; }
+      F.P1 = plane(T2W, T2H, 0.3, 1.5, 520, (tms * 0.0105) % T2W, 0, 0.45);
+      F.edge0 = -1;
+      F.kernel = kCloud(F, T2, 127); F.kind = 'cirrus';
+      const vis = cloudVis(F, T2, 127);
+      if (starVis > 4) F.sprites.push((b, y0) => stampStars(b, y0, tms, starVis, vis));
+      if (sunUp) F.sprites.push((b, y0) => stampSun(b, y0, sx, sy, sunCol, 256, null));
+    }
+  } else if (cond === 'fog') {
+    const fogC = overcastCol(hex('#d6d9dc'), el, K);
+    skyRowsFrom(K, 0.35);
+    setSkyRows((t, y) => mix([SKYR[y], SKYG[y], SKYB[y]], fogC, 0.25));
+    L.n = 16;
+    for (let k = 0; k < 16; k++) setLevel(L, k, fogC, (k - 7.5) * 0.05, 0, 0);
+    setRows(ROWA, (t) => 256 * (0.34 + 0.6 * Math.pow(t, 1.25)));
+    F.P1 = plane(T2W, T2H, 0.45, 0.30, 520, (tms * 0.0016) % T2W, 0, 0);
+    F.P2 = plane(T2W, T2H, 0.7, 0.45, 520, 40 - (tms * 0.0011) % T2W, 17, 0);
+    F.kernel = kFog(F); F.kind = 'fog';
+    if (sunUp) F.sprites.push((b, y0) => stampSun(b, y0, sx, sy, mix(sunCol, fogC, 0.25), 70, null));
+  } else if (ovc && ovc.cov2 !== undefined) {   // two-layer overcast family
+    const cl = overcastCol(hex(ovc.L), el, K), cd = overcastCol(hex(ovc.D), el, K), hzc = overcastCol(hex(ovc.hz), el, K);
+    setSkyRows(() => cd); FR.hc = hzc;
+    setRows(HZ, (t) => 256 * (cond === 'exceptional' ? 0.15 + 0.7 * Math.pow(t, 2.2) * (0.85 + 0.15 * Math.sin(tms * 0.0011)) : 0.55 * t * t));
+    L.n = 16;
+    for (let k = 0; k < 16; k++) setLevel(L, k, mix(cl, cd, Math.pow(k / 15, 0.95)), 1, cond === 'exceptional' ? 1 : .8, 0);
+    const thL = 16 * (1 - ovc.cov2);
+    for (let a = 0; a < 16; a++) for (let b = 0; b < 16; b++) {   // a: upper layer density, b: lower scud
+      const up = 1 + (a / 15) * 6.5, s = smooth(thL - 4, thL + 6, b + 0.5);
+      LS[(a << 4) | b] = clamp(Math.round(up + (10.5 + (b - thL) * 0.3 - up) * s * 0.85), 0, 15) << 2;
+    }
+    F.P1 = plane(T1W, T1H, 0.42, 0.36, 480, (tms * 0.001 * ovc.v1) % T1W, 0, 0);
+    F.P2 = plane(T2W, T2H, 0.5, 0.42, 480, ((tms * 0.001 * ovc.v2) % T2W + T2W) % T2W, 31, 0);
+    F.kernel = kStratus(F); F.kind = 'stratus';
+    if (cond === 'snowy') { const c = overcastCol(hex('#f6f9fc'), el, K).map(v => Math.min(255, v * 1.12 + 10)); F.sprites.push((b, y0) => stampSnow(b, y0, tms, 110, c)); F.extra = '+ ~110 flakes stamped (~400 px)'; }
+    if (cond === 'hail') { const c = overcastCol(hex('#eef4f7'), el, K).map(v => Math.min(255, v * 1.15 + 14)); F.sprites.push((b, y0) => stampHail(b, y0, tms, c)); F.extra = '+ 70 pellets stamped (~300 px)'; }
+    if (cond === 'exceptional' && el > -2) F.sprites.push((b, y0) => stampSun(b, y0, sx, sy, [196, 70, 30], 150, null));
+    if (cond === 'lightning') {
+      const fs = flashState(tms, frameMs, 5);
+      if (fs) { FR.fla = Math.round(95 * fs.amt); FR.fc = [212, 214, 240]; const segs = makeBolt(fs.seed); F.sprites.push((b, y0) => stampBolt(b, y0, segs, fs.amt)); }
+      F.extra = '+ bolt on flash frames (~300 px)';
+    }
+  } else if (ovc) {   // rain family: one layer + streak tile
+    const cl = overcastCol(hex(ovc.L), el, K), cd = overcastCol(hex(ovc.D), el, K), hzc = overcastCol(hex(ovc.hz), el, K);
+    setSkyRows(() => cd); FR.hc = hzc; setRows(HZ, (t) => 256 * 0.5 * t * t);
+    const heavy = cond === 'pouring' || cond === 'lightning-rainy';
+    const streak = mix(cl, [235, 242, 250], 0.55).map(v => v * (0.45 + 0.55 * lightF(el)));
+    L.n = 24;
+    for (let k = 0; k < 8; k++) {
+      const c = mix(cl, cd, k / 7);
+      setLevel(L, k, c, 1, .8, 0);
+      setLevel(L, 8 + k, mix(c, streak, heavy ? 0.24 : 0.18), 1, .5, 0);
+      setLevel(L, 16 + k, mix(c, streak, heavy ? 0.5 : 0.36), 1, .4, 0);
+    }
+    for (let t = 0; t < 256; t++) { const D = t >> 4, Lt = t & 15; LC[t] = Math.round(clamp(D / 15 * 0.75 + (1 - Lt / 15) * 0.4 - 0.1, 0, 1) * 7) << 2; }
+    const thr = { rainy: 130, pouring: 8, 'snowy-rainy': 196, 'lightning-rainy': 40 }[cond];
+    for (let v = 0; v < 256; v++) RMAP[v] = v === 0 || (v & 0xFE) < thr ? 0 : ((v & 1) ? 8 : 16) << 2;
+    const frame = Math.floor(tms / 125);   // rain tile phase steps with time, decorrelated per frame
+    F.roy = (Math.floor(tms * 0.36) + (frame * 13)) & 63; F.rox = (Math.floor(tms * 0.09)) & 127;
+    F.P1 = plane(T1W, T1H, 0.4, 0.34, 480, (tms * 0.0018) % T1W, 0, 0);
+    F.kernel = kRain(F); F.kind = 'rain';
+    if (cond === 'snowy-rainy') { const c = mix(cl, [255, 255, 255], 0.7); F.sprites.push((b, y0) => stampSnow(b, y0, tms, 40, c)); F.extra = '+ ~40 flakes stamped'; }
+    if (cond === 'lightning-rainy') {
+      const fs = flashState(tms, frameMs, 9);
+      if (fs) { FR.fla = Math.round(95 * fs.amt); FR.fc = [212, 214, 240]; const segs = makeBolt(fs.seed); F.sprites.push((b, y0) => stampBolt(b, y0, segs, fs.amt)); }
+      F.extra = '+ bolt on flash frames (~300 px)';
+    }
+  }
+  return F;
+}
+
+/* =====================================================================
+   FUN BACKGROUNDS (choice 2)
+   ===================================================================== */
+function fbm1(n, seed, octs) { const R = mulberry(seed), out = new Float32Array(n); for (const [per, amp] of octs) { const k = Math.max(1, Math.round(n / per)), g = Array.from({ length: k }, () => R() * 2 - 1); for (let i = 0; i < n; i++) { const f = i / per, j = Math.floor(f), t = f - j, s = t * t * (3 - 2 * t); out[i] += amp * (g[j % k] + (g[(j + 1) % k] - g[j % k]) * s); } } return out; }
+
+/* 2-1 Aurora */
+const AUR_RIDGE = flash('aurora ridge 240 B', 240, new Uint8Array(240));
+const AUR_PROF = flash('aurora profile 256 B', 256, new Uint8Array(256));
+(function () {
+  const n = fbm1(240, 3, [[120, 1], [40, .45], [12, .2], [4, .08]]);
+  for (let x = 0; x < 240; x++) AUR_RIDGE[x] = Math.round(216 + 11 * n[x] - 6 * Math.sin(x / 240 * Math.PI));
+  for (let q = 0; q < 256; q++) {   // q = h + 8, h = height above the curtain's lower edge (clamped at 0)
+    const h = q - 8; let inten;
+    if (h < -6) inten = 0; else if (h < 0) inten = 0.45 * (h + 7) / 7; else inten = 0.4 * Math.exp(-h / 5) + 0.6 * Math.exp(-h / 52);
+    AUR_PROF[q] = clamp(Math.round(inten * 15), 0, 15);
+  }
+})();
+const COLW = new Uint32Array(240), LA2 = new Uint8Array(256), AURH = [];
+function setupAurora(tms) {
+  const F = { L: LV_A, sprites: [] }, L = F.L; FR.fla = 0; HZ.fill(0); ROWA.fill(0);
+  setSkyRows((t) => mix(mix(hex('#01030a'), hex('#04101d'), Math.pow(t, 1.3)), hex('#0a2430'), Math.pow(t, 5) * 0.8));
+  L.n = 18;
+  setLevel(L, 0, [0, 0, 0], 0, 0, 1);
+  setLevel(L, 17, hex('#020407'), 1, 0, 0);
+  // hue by screen row (per-row palette): green low, teal, violet, magenta fringe at the top
+  const hk = [[0, '#c0408e'], [0.12, '#8a52e0'], [0.26, '#3f8fd8'], [0.36, '#2ee6a0'], [0.5, '#46ff9e'], [1, '#46ff9e']].map(([a, c]) => [a, hex(c)]);
+  for (let y = 0; y < 240; y++) AURH[y] = keyInterp(hk, y / 239)[0];
+  for (let i = 0; i < 16; i++) for (let r = 0; r < 16; r++) {   // fine level (level*16 + fraction), dithered in the kernel
+    const e = Math.pow((i / 15) * (r / 15), 0.75);
+    LA2[i | (r << 4)] = Math.min(255, Math.round(e * 16 * 16));
+  }
+  const t = tms;
+  for (let x = 0; x < 240; x++) {
+    const top = 96 + 18 * Math.sin(x * 0.021 + t * 0.00032) + 10 * Math.sin(x * 0.053 - t * 0.00055 + 1.3) + 4 * Math.sin(x * 0.13 + t * 0.0011);
+    const fine = T2[37 * T2W + ((Math.floor(x * 1.35 + t * 0.009)) & 127)] / 255, slow = T2[90 * T2W + ((Math.floor(x * 0.37 - t * 0.004)) & 127)] / 255;
+    const env = 0.5 + 0.5 * Math.sin(x * 0.017 - t * 0.00025 + 0.6);
+    const ray = clamp(Math.round(15 * (0.4 + 0.6 * fine) * clamp(0.45 + slow * 0.9, 0, 1) * (0.4 + 0.6 * env)), 1, 15);
+    COLW[x] = (Math.round(top) & 255) | (ray << 8) | (AUR_RIDGE[x] << 16);
+  }
+  F.kernel = function (y0, y1, buf) {
+    const pal = PAL, col = COLW, prof = AUR_PROF, la = LA2;
+    for (let y = y0; y < y1; y++) {
+      const hc = AURH[y];
+      for (let k = 1; k <= 16; k++) { const a = k / 16, wt = Math.max(0, a - 0.7) * 1.4; setLevel(L, k, mix(hc, [215, 255, 235], wt), a * 0.92, 0, 1); }
+      rowPal(y, L); rowDB(y, 1); const db = DB;
+      const o = (y - y0) * W, yq = y - 8;
+      for (let x = 0; x < W; x++) {
+        const c = col[x];
+        let q = (c & 255) - yq; if (q < 0) q = 0;
+        let lv = ((la[prof[q] | ((c >> 4) & 0xF0)] + db[x & 3]) >> 4) << 2;
+        if (y >= (c >>> 16)) lv = 68;
+        buf[o + x] = pal[lv | (x & 3)];
+      }
+    }
+  };
+  F.sprites.push((b, y0) => stampStars(b, y0, tms, 230, (x, y) => { const c = COLW[x]; if (y >= (c >>> 16) - 1) return 0; let q = (c & 255) - (y - 8); if (q < 0) q = 0; const lv = LA2[AUR_PROF[q] | ((c >> 4) & 0xF0)]; return lv > 60 ? 30 : 256 - lv * 3; }));
+  return F;
+}
+// note: PROF stores intensity 0..15; LA2 index = intensity | ray << 4; hue comes from the row palette
+
+/* 2-2 Synthwave */
+const SW_RIDGE = flash('synthwave ridge 240 B', 240, new Uint8Array(240));
+const SW_VL = flash('synthwave line AA 4x64 B', 256, new Uint8Array(256));
+(function () {
+  const n = fbm1(240, 21, [[80, 1], [26, .5], [9, .22]]);
+  for (let x = 0; x < 240; x++) { const side = Math.pow(Math.abs(x - 120) / 120, 1.6); SW_RIDGE[x] = Math.round(140 - (3 + side * (24 + 14 * n[x]))); }
+  for (let c = 0; c < 4; c++) { const wpx = [0.05, 0.1, 0.2, 0.4][c]; for (let i = 0; i < 64; i++) { const f = i / 64, d = Math.min(f, 1 - f); const cov = clamp((0.025 + wpx / 2 - d) / wpx, 0, 1) * Math.min(1, 0.05 / wpx * 2.2); SW_VL[c * 64 + i] = Math.round(cov * 7) << 2; } }
+})();
+const GL2 = new Uint8Array(2048);
+function setupSynth(tms) {
+  const F = { L: LV_A, sprites: [] }, LA = LV_A, LB = LV_B; FR.fla = 0; HZ.fill(0); ROWA.fill(0);
+  const HY = 140, CX = 120, CY = 102, R = 46;
+  const sky = (t) => { const y = t * 239; const u = clamp(y / HY, 0, 1); return mix(mix(hex('#0c0624'), hex('#3a1150'), Math.pow(u, 1.4)), hex('#a1306e'), Math.pow(u, 5)); };
+  setSkyRows((t, y) => y < HY ? sky(t) : mix(hex('#0b0418'), hex('#4c1448'), Math.pow(clamp(1 - (y - HY) / 60, 0, 1), 2.2)));
+  // sky levels
+  LA.n = 14; setLevel(LA, 0, [0, 0, 0], 0, 0, 1);
+  for (let k = 1; k <= 9; k++) setLevel(LA, k, mix(hex('#ff3d9a'), hex('#ff9a5a'), k / 9), 0.08 + 0.55 * k / 9, 0, 1);
+  setLevel(LA, 12, hex('#12072a'), 1, 0, 0); setLevel(LA, 13, hex('#ff5fd2'), 0.85, 0, 0);
+  for (let i = 0; i < 2048; i++) {   // index d >> 4
+    const r = Math.sqrt((i * 16 + 8) / (1 + 30 / 256)), n = 0;
+    let lv;
+    if (r < R - 0.5) lv = 10; else if (r < R + 0.6) lv = 11;
+    else { const f = 0.8 * Math.exp(-(r - R) / 14) + 0.28 * Math.exp(-(r - R) / 55); lv = clamp(Math.floor(f * 9 + 0.5 + n * 0.95), 0, 9); }
+    GL[i] = lv << 2; GL2[i] = (lv >= 10 ? 9 : lv) << 2;
+  }
+  // ground levels
+  LB.n = 8; setLevel(LB, 0, [0, 0, 0], 0, 0, 1);
+  for (let k = 1; k < 8; k++) setLevel(LB, k, hex('#ff4fd8'), 0.12 + 0.88 * k / 7, 0, 0);
+  FR.hc = hex('#6a1c5a');
+  const scroll = tms * 0.0045, zph = tms * 0.0011;
+  F.kernel = function (y0, y1, buf) {
+    const pal = PAL;
+    for (let y = y0; y < y1; y++) {
+      const o = (y - y0) * W;
+      if (y < HY) {
+        const top = (y - (CY - R)) / (2 * R);  // per row: disc colour + band gap
+        setLevel(LA, 10, mix(mix(hex('#ffe27a'), hex('#ff9a52'), clamp(top * 1.6, 0, 1)), hex('#ff3d8a'), clamp(top * 1.6 - 0.6, 0, 1)), 1, 0, 0);
+        setLevel(LA, 11, mix(LA.R[10] !== undefined ? [LA.R[10], LA.G[10], LA.B[10]] : [0, 0, 0], hex('#ff5aa0'), 0.5), 1, 0, 0);
+        rowPal(y, LA);
+        const yy = y - CY + 6, per = 11; let gap = false;
+        if (yy > 0) { const w = clamp(0.6 + yy * 0.085, 0, 7); gap = (((yy + scroll) % per) + per) % per < w; }
+        const gl = gap ? GL2 : GL, dy = y - CY, mj = MJ; let d = CX * CX + dy * dy, dd = 1 - 2 * CX;
+        rowMJ(y, 4);
+        for (let x = 0; x < W; x++) {
+          let i = (d * mj[x & 3]) >> 12; if (i > 2047) i = 2047;
+          const m = SW_RIDGE[x];
+          const lv = y > m ? 48 : y === m ? 52 : gl[i];
+          buf[o + x] = pal[lv | (x & 3)];
+          d += dd; dd += 2;
+        }
+      } else {
+        const dist = y - HY + 0.6, Z = 30 / dist, dZ = 30 / (dist * dist);
+        const ph = Z + zph, f = ph - Math.floor(ph), dz = Math.min(f, 1 - f);
+        const wline = 0.05, cov = dZ > 1 ? wline * 2 : clamp((wline / 2 + dZ / 2 - dz) / dZ, 0, 1) * Math.min(1, wline / dZ * 3 + 0.35);
+        const hl = Math.round(clamp(cov, 0, 1) * 7) << 2;
+        HZ[y] = Math.round(256 * Math.pow(clamp(1 - dist / 70, 0, 1), 2));
+        for (let k = 1; k < 8; k++) LB.Hw[k] = 256;
+        rowPal(y, LB);
+        const du = Z / 22, cls = du > 0.4 ? 3 : du > 0.2 ? 2 : du > 0.1 ? 1 : 0, vl = cls * 64;
+        let u = Math.round(((-120 * du) + 0.5 + 64) * 65536), duf = Math.round(du * 65536);
+        // u in 16.16 line-spacing units; table index = top 6 fractional bits
+        for (let x = 0; x < W; x++) {
+          let lv = SW_VL[vl + ((u >> 10) & 63)]; if (lv < hl) lv = hl;
+          buf[o + x] = pal[lv | (x & 3)];
+          u += duf;
+        }
+      }
+    }
+  };
+  F.sprites.push((b, y0) => stampStars(b, y0, tms, 150, (x, y) => (y < 70 ? 256 : 0)));
+  return F;
+}
+
+/* 2-3 Starfield (nebula + parallax stars + ringed planet sprite) */
+const PLW = 76, PLH = 50;
+const PLANET = flash('planet sprite 76x50 4-bit + 16 colours', PLW * PLH / 2 + 32, new Uint8Array(PLW * PLH));
+const PLPAL = [];
+(function () {
+  const cx = 38, cy = 25, R = 17, bg = [5, 6, 14], img = [], tilt = -0.2, ca = Math.cos(tilt), sa = Math.sin(tilt);
+  const ld = [-0.75, -0.45, 0.48], ll = Math.hypot(...ld); ld[0] /= ll; ld[1] /= ll; ld[2] /= ll;
+  const bands = fbm1(256, 8, [[40, 1], [12, .5], [5, .25]]);
+  for (let y = 0; y < PLH; y++) for (let x = 0; x < PLW; x++) {
+    let acc = [0, 0, 0], cov = 0;
+    for (let sy = 0; sy < 3; sy++) for (let sx = 0; sx < 3; sx++) {   // 3x3 supersampling (build time)
+      const px = x + (sx + 0.5) / 3 - cx, py = y + (sy + 0.5) / 3 - cy;
+      const rx = px * ca + py * sa, ry = -px * sa + py * ca;           // ring plane coords
+      const rr = Math.hypot(rx, ry / 0.27);
+      const inRing = rr > 22 && rr < 35 && !(rr > 28.2 && rr < 29.4);
+      const ringA = inRing ? 0.75 * (0.7 + 0.3 * Math.sin(rr * 2.1)) : 0;
+      const ringC = mix(hex('#d9c7a0'), hex('#8f7a5c'), clamp((rr - 22) / 13, 0, 1));
+      const front = ry > 0;
+      const d2 = px * px + py * py;
+      let c = null, a = 0;
+      if (d2 < R * R) {
+        const nz = Math.sqrt(R * R - d2) / R, nx = px / R, ny = py / R;
+        const lam = Math.max(0, nx * ld[0] + ny * ld[1] + nz * ld[2]);
+        const lat = (py * ca - px * sa) / R, b = bands[Math.floor((lat * 0.5 + 0.5) * 255) & 255];
+        let base = mix(hex('#e3cfa4'), hex('#a86f45'), clamp(0.5 + b * 0.9, 0, 1));
+        // ring shadow on the planet
+        const sh = Math.abs(lat + 0.18) < 0.07 ? 0.45 : 1;
+        c = scl(base, (0.08 + 0.95 * Math.pow(lam, 0.85)) * sh); a = 1;
+      }
+      if (ringA && (front || a === 0)) { const lit = front ? 1 : 0.8; c = c ? mix(c, scl(ringC, lit), ringA) : scl(ringC, lit); a = Math.max(a, ringA); }
+      if (c) { acc = [acc[0] + c[0] * a, acc[1] + c[1] * a, acc[2] + c[2] * a]; cov += a; }
+    }
+    cov /= 9; const col = cov > 0 ? mix(bg, scl(acc, 1 / (cov * 9)), cov) : null;
+    img.push(cov > 0.06 ? col : null);
+  }
+  // 15-colour k-means (build time)
+  const pts = img.filter(Boolean); let cent = []; for (let i = 0; i < 15; i++) cent.push(pts[Math.floor(i / 15 * pts.length)].slice());
+  for (let it = 0; it < 12; it++) {
+    const sum = cent.map(() => [0, 0, 0, 0]);
+    for (const p of pts) { let bi = 0, bd = 1e9; cent.forEach((c, i) => { const d = (c[0] - p[0]) ** 2 + (c[1] - p[1]) ** 2 + (c[2] - p[2]) ** 2; if (d < bd) { bd = d; bi = i; } }); const s = sum[bi]; s[0] += p[0]; s[1] += p[1]; s[2] += p[2]; s[3]++; }
+    cent = cent.map((c, i) => sum[i][3] ? [sum[i][0] / sum[i][3], sum[i][1] / sum[i][3], sum[i][2] / sum[i][3]] : c);
+  }
+  PLPAL.push(null); cent.forEach(c => PLPAL.push(c.map(Math.round)));
+  img.forEach((p, i) => { if (!p) { PLANET[i] = 0; return; } let bi = 0, bd = 1e9; cent.forEach((c, j) => { const d = (c[0] - p[0]) ** 2 + (c[1] - p[1]) ** 2 + (c[2] - p[2]) ** 2; if (d < bd) { bd = d; bi = j; } }); PLANET[i] = bi + 1; });
+})();
+const PL565 = new Uint16Array(16);
+for (let i = 1; i < 16; i++) { const c = PLPAL[i]; PL565[i] = ((c[0] >> 3) << 11) | ((c[1] >> 2) << 5) | (c[2] >> 3); }
+function setupStarfield(tms) {
+  const F = { L: LV_A, sprites: [] }, L = F.L; FR.fla = 0; ROWA.fill(0);
+  setSkyRows((t) => mix(hex('#020309'), hex('#080a1c'), t));
+  FR.hc = hex('#1d5a74'); setRows(HZ, (t) => 256 * t);
+  L.n = 16;
+  for (let k = 0; k < 16; k++) { const e = clamp((k - 5) / 10, 0, 1); setLevel(L, k, hex('#4a2a74'), e * e * 0.42, 0.9, 0); }
+  const P = plane(T2W, T2H, 0.42, 0.42, 100000, (tms * 0.0009) % T2W, 9, 0);
+  F.kernel = function (y0, y1, buf) {
+    const pal = PAL;
+    for (let y = y0; y < y1; y++) {
+      rowPal(y, L);
+      const o = (y - y0) * W, row = (((Math.floor(y * 0.42) + 9) & 127) << 7), du = 108; let u = Math.round(P.ox * 256);
+      for (let x = 0; x < W; x++) { buf[o + x] = pal[((T2[row + ((u >> 8) & 127)] >> 4) << 2) | (x & 3)]; u += du; }
+    }
+  };
+  F.sprites.push(function (buf, y0) {   // 3 parallax layers drifting left
+    for (let i = 0; i < NSTAR; i++) {
+      const layer = i % 3, sp = [1.3, 3.2, 7][layer], x = Math.round(((STX[i] - tms * sp / 1000) % 256 + 256) % 256);
+      const y = STY[i]; if (x >= 240 || y < y0 - 1 || y > y0 + STRIP) continue;
+      const ph = (STP[i] + ((tms * (20 + (i & 31))) >> 10)) & 255;
+      let a = (STM[i] * (170 + ((SIN[ph] * 86) >> 7))) >> 8; a = (a * [150, 210, 256][layer]) >> 8;
+      const r = i % 4 === 0 ? 200 : 240, bl = i % 7 === 1 ? 200 : 255;
+      blend(buf, y0, x, y, r, 236, bl, a);
+      if (layer === 2 && STM[i] > 150) { const a2 = a >> 2; blend(buf, y0, x - 1, y, r, 236, bl, a2); blend(buf, y0, x + 1, y, r, 236, bl, a2); blend(buf, y0, x, y - 1, r, 236, bl, a2); blend(buf, y0, x, y + 1, r, 236, bl, a2); }
+    }
+    const px = 166, py = 4;   // planet sprite (opaque palette indices)
+    for (let j = 0; j < PLH; j++) { const y = py + j; if (y < y0 || y >= y0 + STRIP) continue; const o = (y - y0) * W;
+      for (let i = 0; i < PLW; i++) { const v = PLANET[j * PLW + i], x = px + i; if (v && x < 240) buf[o + x] = PL565[v]; } }
+  });
+  return F;
+}
+
+/* 2-4 Candy (soft diagonal ribbons) */
+const CANDY_STR = flash('candy stripe table 256 B', 256, new Uint8Array(256));
+for (let p = 0; p < 256; p++) {
+  const h = p >> 6, q = p & 63, n = (ihash(p * 5 + 2) & 255) / 256 - 0.5; let s;
+  if (q < 40) s = clamp(Math.floor(3.99 * (1 - Math.sin(q / 40 * Math.PI)) + 0.5 + n * 0.8), 0, 3);   // ribbon shading 0..3
+  else s = 4 + clamp(Math.floor((q - 40) / 24 * 4 + n * 0.9), 0, 3);   // blend toward next hue 4..7
+  CANDY_STR[p] = (h * 8 + s);
+}
+const PALF = new Uint16Array(1024);
+function buildFramePal(n, colFn) {   // per frame: n levels x 16 dither phases (y&3, x&3)
+  for (let k = 0; k < n; k++) { const c = colFn(k); for (let yp = 0; yp < 4; yp++) for (let p = 0; p < 4; p++) {
+    const t = OPT.dither ? BAYER4[(yp << 2) + p] : 8;
+    const r5 = Math.min(31, (Math.round(c[0]) + (t >> 1)) >> 3), g6 = Math.min(63, (Math.round(c[1]) + (t >> 2)) >> 2), b5 = Math.min(31, (Math.round(c[2]) + (t >> 1)) >> 3);
+    PALF[(yp * n + k) * 4 + p] = (r5 << 11) | (g6 << 5) | b5; } }
+}
+function setupCandy(tms) {
+  const F = { sprites: [] };
+  const hues = ['#c25b78', '#d58b5c', '#5b9a88', '#5c6fb2'].map(hex);
+  buildFramePal(32, (k) => {
+    const h = k >> 3, s = k & 7, c = hues[h], nx = hues[(h + 1) & 3];
+    if (s < 4) return mix(scl(c, 1.08), scl(c, 0.8), s / 3);
+    return mix(scl(c, 0.8), scl(nx, 0.8), (s - 3) / 5);
+  });
+  const off = Math.floor(tms * 0.007);
+  F.kernel = function (y0, y1, buf) {
+    for (let y = y0; y < y1; y++) {
+      const o = (y - y0) * W, base = (y & 3) * 128, s0 = y + ((SIN[(y + (tms >> 6)) & 255] * 7) >> 7) + off;
+      for (let x = 0; x < W; x++) buf[o + x] = PALF[base + ((CANDY_STR[(s0 + x) & 255] << 2) | (x & 3))];
+    }
+  };
+  return F;
+}
+
+/* 2-5 Plasma */
+function setupPlasma(tms) {
+  const F = { sprites: [] };
+  const keys = ['#141a46', '#1d5e86', '#3e9f98', '#e4c07a', '#d4655a', '#6a2c6e'].map(hex);
+  buildFramePal(64, (k) => { const f = k / 64 * 6, i = Math.floor(f), t = f - i, s = t * t * (3 - 2 * t); return scl(mix(keys[i % 6], keys[(i + 1) % 6], s), 0.9); });
+  const t1 = (tms >> 5) & 255, t2 = (tms >> 6) & 255, t3 = (tms * 3 >> 7) & 255, off = (tms >> 4);
+  F.kernel = function (y0, y1, buf) {
+    for (let y = y0; y < y1; y++) {
+      const o = (y - y0) * W, base = (y & 3) * 256;
+      const rowT = SIN[(y * 2 + t3) & 255] + SIN[((y >> 1) + (SIN[(y + t2) & 255] >> 2) + t1) & 255] + 512 + off;
+      let a = t1, b = y * 2 + t2;
+      for (let x = 0; x < W; x++) {
+        const v = SIN[a & 255] + SIN[b & 255] + rowT;
+        buf[o + x] = PALF[base + ((((v >> 3) & 63) << 2) | (x & 3))];
+        a += 2; b += 3;
+      }
+    }
+  };
+  return F;
+}
+
+/* 2-6 Lava lamp (separable Gaussian metaballs) */
+const LAVA_LV = flash('lava field->level 1 KB', 1024, new Uint8Array(1024));
+for (let f = 0; f < 1024; f++) {
+  const n = 0, iso = 150;
+  let lv;
+  if (f < iso - 8) lv = clamp(Math.floor(Math.pow(f / (iso - 8), 2.6) * 5 + 0.5), 0, 5);
+  else if (f < iso) lv = 6; else if (f < iso + 8) lv = 7;
+  else lv = 8 + clamp(Math.floor(Math.pow((f - iso - 8) / 260, 0.8) * 8), 0, 7);
+  LAVA_LV[f] = lv << 2;
+}
+const BLOBS = [[70, 0.9, 30, 38, 0.2], [150, 2.1, 34, 46, 1.1], [112, 3.9, 24, 31, 2.3], [178, 5.0, 38, 54, 0.7], [52, 1.7, 26, 42, 3.1], [124, 4.4, 20, 27, 4.2]];
+const GXB = new Uint8Array(6 * 240), ACC = new Uint32Array(240);
+function setupLava(tms) {
+  const F = { L: LV_A, sprites: [] }, L = F.L; FR.fla = 0; ROWA.fill(0);
+  setSkyRows((t) => mix(hex('#1c0513'), hex('#4c0f22'), Math.pow(t, 1.3)));
+  FR.hc = hex('#ffd890'); setRows(HZ, (t) => 256 * 0.35 * t);
+  L.n = 16; setLevel(L, 0, [0, 0, 0], 0, 0, 1);
+  for (let k = 1; k <= 5; k++) setLevel(L, k, hex('#ff4a1e'), 0.04 * k, 0, 1);
+  const edge = hex('#c0301c');
+  setLevel(L, 6, mix(hex('#5a1020'), edge, 0.5), 1, 0, 0); setLevel(L, 7, mix(hex('#8a1c1c'), hex('#e0461e'), 0.75), 1, 0, 0);
+  const ramp = ['#e0461e', '#ec5a22', '#f67028', '#fc8a32', '#ffa03e', '#ffb54e', '#ffc864', '#ffd884'].map(hex);
+  for (let k = 0; k < 8; k++) setLevel(L, 8 + k, ramp[k], 1, 0.45, 0);
+  const cy = [], sg = [];
+  BLOBS.forEach(([bx, ph, s, per, ph2], i) => {
+    const cx = bx + 16 * Math.sin(tms / 1000 / per * 2.7 + ph2);
+    cy[i] = 120 + 92 * Math.sin(tms / 1000 / per * 2 * Math.PI / 3 + ph); sg[i] = s;
+    for (let x = 0; x < 240; x++) GXB[i * 240 + x] = Math.round(255 * Math.exp(-Math.pow((x - cx) / s, 2)));
+  });
+  F.kernel = function (y0, y1, buf) {
+    const pal = PAL;
+    for (let y = y0; y < y1; y++) {
+      rowPal(y, L);
+      for (let i = 0; i < 6; i++) {   // per row: gy (device: small exp table), skip blobs that do not reach this row
+        const gy = Math.round(256 * Math.exp(-Math.pow((y - cy[i]) / (sg[i] * 1.3), 2))); if (gy < 3) continue;
+        const g = GXB.subarray(i * 240, i * 240 + 240);
+        for (let x = 0; x < W; x++) { const v = g[x]; if (v) ACC[x] += v * gy; }
+      }
+      const o = (y - y0) * W; rowDB(y, 1); const db = DB;
+      for (let x = 0; x < W; x++) { let f = (ACC[x] >> 8) + db[x & 3]; ACC[x] = 0; if (f > 1023) f = 1023; buf[o + x] = pal[LAVA_LV[f] | (x & 3)]; }
+    }
+  };
+  return F;
+}
+
+/* 2-7 Ocean dusk */
+const OC_PW = flash('ocean glitter path 256 B', 256, new Uint8Array(256));
+for (let i = 0; i < 256; i++) OC_PW[i] = clamp(Math.round(3.4 * Math.exp(-Math.pow((i - 128) / 64, 2) * 1.6)), 0, 3) << 4;
+const LW = new Uint8Array(64);
+function setupOcean(tms) {
+  const F = { sprites: [] }, LA = LV_A, LB = LV_B; FR.fla = 0; ROWA.fill(0);
+  const HY = 150, SX = 196, SY = 153;
+  const skyc = [[0, '#18204e'], [0.42, '#4b437e'], [0.72, '#b8698a'], [0.9, '#ec9a7c'], [1, '#f8bc80']].map(([a, c]) => [a, hex(c)]);
+  setSkyRows((t, y) => {
+    if (y < HY) return keyInterp(skyc, y / HY)[0];
+    const d = (y - HY) / 90; return mix(hex('#d99078'), mix(hex('#3a2c5a'), hex('#141433'), clamp(d * 1.2, 0, 1)), clamp(Math.pow(d, 0.55), 0, 1));
+  });
+  FR.hc = hex('#ffb38a');
+  setRows(HZ, (t, y) => y < HY ? 256 * Math.pow(y / HY, 3) : 256 * Math.pow(clamp(1 - (y - HY) / 50, 0, 1), 2));
+  // sky levels: 0..7 glow, 8..15 cloud bands
+  LA.n = 16;
+  for (let k = 0; k < 8; k++) setLevel(LA, k, hex('#ffcf8e'), k / 7, 0, 0);
+  for (let k = 0; k < 8; k++) setLevel(LA, 8 + k, mix(hex('#6a4a7c'), hex('#8a5a86'), k / 7), 0.12 + 0.5 * k / 7, 1, 0);
+  buildGL(3, 8, 0, (r) => r < 12.5 ? 1 : r < 13.5 ? 0.93 : 0.62 * Math.exp(-(r - 13) / 16) + 0.3 * Math.exp(-(r - 13) / 70), 0);
+  for (let t = 0; t < 256; t++) { const c = smooth(0.62, 0.95, t / 255); LC[t] = c < 0.08 ? 0 : (8 + Math.min(7, Math.floor(c * 8))) << 2; }
+  // sea levels
+  LB.n = 16;
+  for (let k = 0; k < 8; k++) setLevel(LB, k, mix(hex('#0e0c24'), hex('#584676'), Math.pow(k / 7, 1.3)), 1, 0.85, 0);
+  for (let k = 0; k < 4; k++) setLevel(LB, 8 + k, mix(hex('#e7875e'), hex('#ffc78a'), k / 3), 0.55 + 0.15 * k, 0.2, 0);
+  for (let k = 0; k < 4; k++) setLevel(LB, 12 + k, mix(hex('#ffd9a0'), hex('#fff4dc'), k / 3), 0.8 + 0.06 * k, 0, 0);
+  for (let w = 0; w < 16; w++) for (let p = 0; p < 4; p++) {
+    let lv = clamp(Math.round(Math.pow(w / 15, 1.2) * 7), 0, 7);
+    if (p > 0 && w >= 15 - p) lv = (w === 15 && p === 3) ? 14 : 8 + Math.min(3, p + w - 13);
+    LW[w | (p << 4)] = lv << 2;
+  }
+  const Pc = plane(T2W, T2H, 0.34, 0.5, 400, (tms * 0.0012) % T2W, 0, 0.15);
+  const wox = (tms * 0.0016) % T2W, woy = -(tms * 0.0032);
+  F.kernel = function (y0, y1, buf) {
+    const pal = PAL;
+    for (let y = y0; y < y1; y++) {
+      const o = (y - y0) * W;
+      if (y < HY) {
+        rowPal(y, LA); planeRow(Pc, y);
+        rowMJ(y, 3);
+        const row = PR_ROW, du = PR_DU, dy = y - SY, mj = MJ; let u = PR_U, d = SX * SX + dy * dy, dd = 1 - 2 * SX;
+        for (let x = 0; x < W; x++) {
+          let i = (d * mj[x & 3]) >> 11; if (i > 2047) i = 2047;
+          const k = LC[T2[row + ((u >> 8) & 127)]];
+          const g = GL[i];
+          buf[o + x] = pal[(g > 20 || !k ? g : k) | (x & 3)];
+          d += dd; dd += 2; u += du;
+        }
+      } else {
+        rowPal(y, LB);
+        const dist = y - HY + 0.7, z = 28 / dist;           // per row float
+        const du = Math.round(Math.min(1.5 * z, 9) * 256), v = Math.floor(z * 420 + woy), row = ((v & 127) << 7);
+        let u = Math.round((wox - 120 * du / 256) * 256);
+        const w = 4 + 0.75 * (y - HY), inv = Math.round(64 / w * 256); let pxs = (128 << 8) - SX * inv;
+        for (let x = 0; x < W; x++) {
+          const t = T2[row + ((u >> 8) & 127)];
+          let pi = pxs >> 8; if (pi < 0) pi = 0; else if (pi > 255) pi = 255;
+          const lv = LW[(t >> 4) | OC_PW[pi]];
+          buf[o + x] = pal[lv | (x & 3)];
+          u += du; pxs += inv;
+        }
+      }
+    }
+  };
+  return F;
+}
+
+/* 2-8 Bokeh */
+const BOK_P = flash('bokeh profiles 3x256 B', 768, new Uint8Array(768));
+for (let c = 0; c < 3; c++) for (let i = 0; i < 256; i++) {
+  const r = Math.sqrt(i / 255), n = 0;
+  let v = r < 0.86 ? 0.78 : r < 0.95 ? 0.78 + 0.22 * (r - 0.86) / 0.09 : clamp(1 - (r - 0.95) / 0.05, 0, 1);
+  v *= [0.5, 0.75, 1][c];
+  BOK_P[c * 256 + i] = clamp(Math.floor(v * 4 + 0.5 + n * 0.9), 0, 4);
+}
+const CMB = new Uint8Array(256), ROWI = new Uint8Array(240);
+for (let o = 0; o < 16; o++) for (let n = 0; n < 16; n++) {
+  let r;
+  if (o === 0) r = n; else if (n === 0) r = o;
+  else { const ho = o > 12 ? 3 : (o - 1) >> 2, io = o > 12 ? o - 10 : ((o - 1) & 3) + 1, hn = (n - 1) >> 2, inn = ((n - 1) & 3) + 1;
+    if (ho === hn && ho < 3) r = ho * 4 + Math.min(4, io + inn); else r = 13 + clamp(((io + inn) >> 1) - 1, 0, 2); }
+  CMB[(o << 4) | n] = r;
+}
+const DISCS = Array.from({ length: 15 }, (_, i) => { const R = mulberry(300 + i); return { bx: R() * 240, by: R() * 300, r: 8 + Math.floor(Math.pow(R(), 0.8) * 26), hue: i % 3, cls: Math.floor(R() * 3), vy: 2.5 + R() * 4, ph: R() * 6.28, w: 0.00012 + R() * 0.0002 }; });
+function setupBokeh(tms) {
+  const F = { L: LV_A, sprites: [] }, L = F.L; FR.fla = 0; HZ.fill(0); ROWA.fill(0);
+  setSkyRows((t) => keyInterp([[0, hex('#0a0e1d')], [0.55, hex('#1b1330')], [1, hex('#2b1427')]], t)[0]);
+  L.n = 16; setLevel(L, 0, [0, 0, 0], 0, 0, 1);
+  const hc = ['#ffc46b', '#ff7a8f', '#5cc8d6'].map(hex);
+  for (let h = 0; h < 3; h++) for (let i = 1; i <= 4; i++) setLevel(L, h * 4 + i, hc[h], 0.1 + 0.1 * i, 0, 1);
+  for (let i = 0; i < 3; i++) setLevel(L, 13 + i, hex('#ffe9cc'), 0.45 + 0.12 * i, 0, 1);
+  const ds = DISCS.map(d => { const span = 240 + 2 * d.r; const y = ((d.by - tms * d.vy / 1000) % span + span) % span - d.r; return { x: Math.round(d.bx + 14 * Math.sin(tms * d.w + d.ph)), y: Math.round(y), r: d.r, base: d.hue * 4 + 1, p: d.cls * 256, inv: Math.round(65536 / (d.r * d.r)) }; });
+  F.kernel = function (y0, y1, buf) {
+    const pal = PAL;
+    for (let y = y0; y < y1; y++) {
+      rowPal(y, L);
+      for (const d of ds) {
+        const dy = y - d.y; if (dy <= -d.r || dy >= d.r) continue;
+        const hw = Math.floor(Math.sqrt(d.r * d.r - dy * dy));   // per row per disc (device: isqrt or table)
+        let xa = d.x - hw, xb = d.x + hw; if (xa < 0) xa = 0; if (xb > 239) xb = 239;
+        let dd2 = (xa - d.x) * (xa - d.x) + dy * dy, inc = 2 * (xa - d.x) + 1;
+        for (let x = xa; x <= xb; x++) {
+          let q = (dd2 * d.inv) >> 8; if (q > 255) q = 255;
+          const v = BOK_P[d.p + q];
+          if (v) ROWI[x] = CMB[(ROWI[x] << 4) | (d.base + v - 1)];
+          dd2 += inc; inc += 2;
+        }
+      }
+      const o = (y - y0) * W;
+      for (let x = 0; x < W; x++) { buf[o + x] = pal[(ROWI[x] << 2) | (x & 3)]; ROWI[x] = 0; }
+    }
+  };
+  return F;
+}
+
+const FUN = [
+  { id: '2-1', name: 'Aurora', setup: setupAurora, ops: { inner: 17, lk: 5, row: 18, flash: ['T2 fBm 128x128 8-bit', 'aurora ridge 240 B', 'aurora profile 256 B', 'SIN 256 x int8', 'star list 170 x 4 B'], ram: 960 + 256 + 720 }, note: 'curtains from a per-frame column table (edge height, ray brightness, ridge) + height profile; stars stamped' },
+  { id: '2-2', name: 'Synthwave', setup: setupSynth, ops: { inner: 14, lk: 4, row: 14, flash: ['synthwave ridge 240 B', 'synthwave line AA 4x64 B', 'SIN 256 x int8', 'star list 170 x 4 B'], ram: 4096 }, note: 'sky: distance-squared sun table with band gaps per row; ground: per-row line coverage + vertical-line AA table' },
+  { id: '2-3', name: 'Starfield', setup: setupStarfield, ops: { inner: 10, lk: 2, row: 16, flash: ['T2 fBm 128x128 8-bit', 'SIN 256 x int8', 'star list 170 x 4 B', 'planet sprite 76x50 4-bit + 16 colours'], ram: 0 }, note: 'nebula from T2; 170 stars in 3 parallax layers; planet is a 4-bit sprite' },
+  { id: '2-4', name: 'Candy', setup: setupCandy, ops: { inner: 7, lk: 2, row: 0, frame: true, flash: ['candy stripe table 256 B', 'SIN 256 x int8'], ram: 1024 }, note: 'one stripe-table lookup per pixel; palette built once per frame (no row work)' },
+  { id: '2-5', name: 'Plasma', setup: setupPlasma, ops: { inner: 13, lk: 3, row: 0, frame: true, flash: ['SIN 256 x int8'], ram: 2048 }, note: 'two sine lookups per pixel + one per row; 64-colour cycling palette built per frame' },
+  { id: '2-6', name: 'Lava lamp', setup: setupLava, ops: { inner: 14, lk: 5, row: 16, flash: ['lava field->level 1 KB'], ram: 1440 + 960 }, note: 'separable Gaussian metaballs: per active blob 1 lookup + 1 multiply + add (about 2.5 blobs active on average)' },
+  { id: '2-7', name: 'Ocean dusk', setup: setupOcean, ops: { inner: 16, lk: 5, row: 16, flash: ['T2 fBm 128x128 8-bit', 'ocean glitter path 256 B'], ram: 2048 + 256 + 64 }, note: 'sky: glow + T2 cloud bands; sea: perspective T2 waves + glitter-path table' },
+  { id: '2-8', name: 'Bokeh', setup: setupBokeh, ops: { inner: 11, lk: 3, row: 16, flash: ['bokeh profiles 3x256 B'], ram: 240 + 256 }, note: '15 discs filled per row span into an index buffer (combine table for overlaps), then one palette pass' },
+];
+
+/* ---------- rendering ---------- */
+const STRIPBUF = new Uint16Array(W * STRIP);
+const RGBA565 = new Uint32Array(65536);
+for (let c = 0; c < 65536; c++) { const r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31; RGBA565[c] = (0xFF000000 | (((b << 3) | (b >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((r << 3) | (r >> 2))) >>> 0; }
+function renderSetup(F, out32) {
+  for (let s = 0; s < 4; s++) {
+    const y0 = s * STRIP, y1 = y0 + STRIP;
+    F.kernel(y0, y1, STRIPBUF);
+    for (const sp of F.sprites) sp(STRIPBUF, y0, y1);
+    const base = y0 * W; for (let i = 0; i < W * STRIP; i++) out32[base + i] = RGBA565[STRIPBUF[i]];
+  }
+}
+function renderSky(cond, el, tms, frameMs, out32) { const F = setupSky(cond, el, tms, frameMs); renderSetup(F, out32); return F; }
+function renderFun(idx, tms, out32) { const F = FUN[idx].setup(tms); renderSetup(F, out32); return F; }
+
+function kb(names) { let s = 0; for (const n of names) s += FLASH[n] || 0; return s / 1024; }
+function rowAmort(n) { return n * 72 / 240; }
+function skyOpsInfo(F) {
+  const o = SKY_OPS[F.kind], row = rowAmort(F.L.n);
+  return { inner: o.inner, row, total: Math.round(o.inner + row), lk: o.lk, flashKB: kb(o.flash), ramKB: (o.ram + F.L.n * 8) / 1024, extra: F.extra || '', NL: F.L.n };
+}
+function funOpsInfo(i) { const o = FUN[i].ops, row = o.frame ? 0.2 : rowAmort(o.row); return { inner: o.inner, row, total: Math.round(o.inner + row), lk: o.lk, flashKB: kb(o.flash), ramKB: o.ram / 1024 }; }
+
+const ENGINE = { W, H, OPT, FLASH, FUN, renderSky, renderFun, skyOpsInfo, funOpsInfo, kb, SKY_OPS, rowAmort };
+
+
+</script>
+<script>
+'use strict';
+/* ---------- page UI: views, overlay, scheduler ---------- */
+const FONT_B64 = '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';
+const ICONS = {"weather-sunny": "M12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,2L14.39,5.42C13.65,5.15 12.84,5 12,5C11.16,5 10.35,5.15 9.61,5.42L12,2M3.34,7L7.5,6.65C6.9,7.16 6.36,7.78 5.94,8.5C5.5,9.24 5.25,10 5.11,10.79L3.34,7M3.36,17L5.12,13.23C5.26,14 5.53,14.78 5.95,15.5C6.37,16.24 6.91,16.86 7.5,17.37L3.36,17M20.65,7L18.88,10.79C18.74,10 18.47,9.23 18.05,8.5C17.63,7.78 17.1,7.15 16.5,6.64L20.65,7M20.64,17L16.5,17.36C17.09,16.85 17.62,16.22 18.04,15.5C18.46,14.77 18.73,14 18.87,13.21L20.64,17M12,22L9.59,18.56C10.33,18.83 11.14,19 12,19C12.82,19 13.63,18.83 14.37,18.56L12,22Z", "weather-night": "M17.75,4.09L15.22,6.03L16.13,9.09L13.5,7.28L10.87,9.09L11.78,6.03L9.25,4.09L12.44,4L13.5,1L14.56,4L17.75,4.09M21.25,11L19.61,12.25L20.2,14.23L18.5,13.06L16.8,14.23L17.39,12.25L15.75,11L17.81,10.95L18.5,9L19.19,10.95L21.25,11M18.97,15.95C19.8,15.87 20.69,17.05 20.16,17.8C19.84,18.25 19.5,18.67 19.08,19.07C15.17,23 8.84,23 4.94,19.07C1.03,15.17 1.03,8.83 4.94,4.93C5.34,4.53 5.76,4.17 6.21,3.85C6.96,3.32 8.14,4.21 8.06,5.04C7.79,7.9 8.75,10.87 10.95,13.06C13.14,15.26 16.1,16.22 18.97,15.95M17.33,17.97C14.5,17.81 11.7,16.64 9.53,14.5C7.36,12.31 6.2,9.5 6.04,6.68C3.23,9.82 3.34,14.64 6.35,17.66C9.37,20.67 14.19,20.78 17.33,17.97Z", "weather-partly-cloudy": "M12.74,5.47C15.1,6.5 16.35,9.03 15.92,11.46C17.19,12.56 18,14.19 18,16V16.17C18.31,16.06 18.65,16 19,16A3,3 0 0,1 22,19A3,3 0 0,1 19,22H6A4,4 0 0,1 2,18A4,4 0 0,1 6,14H6.27C5,12.45 4.6,10.24 5.5,8.26C6.72,5.5 9.97,4.24 12.74,5.47M11.93,7.3C10.16,6.5 8.09,7.31 7.31,9.07C6.85,10.09 6.93,11.22 7.41,12.13C8.5,10.83 10.16,10 12,10C12.7,10 13.38,10.12 14,10.34C13.94,9.06 13.18,7.86 11.93,7.3M13.55,3.64C13,3.4 12.45,3.23 11.88,3.12L14.37,1.82L15.27,4.71C14.76,4.29 14.19,3.93 13.55,3.64M6.09,4.44C5.6,4.79 5.17,5.19 4.8,5.63L4.91,2.82L7.87,3.5C7.25,3.71 6.65,4.03 6.09,4.44M18,9.71C17.91,9.12 17.78,8.55 17.59,8L19.97,9.5L17.92,11.73C18.03,11.08 18.05,10.4 18,9.71M3.04,11.3C3.11,11.9 3.24,12.47 3.43,13L1.06,11.5L3.1,9.28C3,9.93 2.97,10.61 3.04,11.3M19,18H16V16A4,4 0 0,0 12,12A4,4 0 0,0 8,16H6A2,2 0 0,0 4,18A2,2 0 0,0 6,20H19A1,1 0 0,0 20,19A1,1 0 0,0 19,18Z", "weather-cloudy": "M6,19A5,5 0 0,1 1,14A5,5 0 0,1 6,9C7,6.65 9.3,5 12,5C15.43,5 18.24,7.66 18.5,11.03L19,11A4,4 0 0,1 23,15A4,4 0 0,1 19,19H6M19,13H17V12A5,5 0 0,0 12,7C9.5,7 7.45,8.82 7.06,11.19C6.73,11.07 6.37,11 6,11A3,3 0 0,0 3,14A3,3 0 0,0 6,17H19A2,2 0 0,0 21,15A2,2 0 0,0 19,13Z", "weather-fog": "M3,15H13A1,1 0 0,1 14,16A1,1 0 0,1 13,17H3A1,1 0 0,1 2,16A1,1 0 0,1 3,15M16,15H21A1,1 0 0,1 22,16A1,1 0 0,1 21,17H16A1,1 0 0,1 15,16A1,1 0 0,1 16,15M1,12A5,5 0 0,1 6,7C7,4.65 9.3,3 12,3C15.43,3 18.24,5.66 18.5,9.03L19,9C21.19,9 22.97,10.76 23,13H21A2,2 0 0,0 19,11H17V10A5,5 0 0,0 12,5C9.5,5 7.45,6.82 7.06,9.19C6.73,9.07 6.37,9 6,9A3,3 0 0,0 3,12C3,12.35 3.06,12.69 3.17,13H1.1L1,12M3,19H5A1,1 0 0,1 6,20A1,1 0 0,1 5,21H3A1,1 0 0,1 2,20A1,1 0 0,1 3,19M8,19H21A1,1 0 0,1 22,20A1,1 0 0,1 21,21H8A1,1 0 0,1 7,20A1,1 0 0,1 8,19Z", "weather-rainy": "M6,14.03A1,1 0 0,1 7,15.03C7,15.58 6.55,16.03 6,16.03C3.24,16.03 1,13.79 1,11.03C1,8.27 3.24,6.03 6,6.03C7,3.68 9.3,2.03 12,2.03C15.43,2.03 18.24,4.69 18.5,8.06L19,8.03A4,4 0 0,1 23,12.03C23,14.23 21.21,16.03 19,16.03H18C17.45,16.03 17,15.58 17,15.03C17,14.47 17.45,14.03 18,14.03H19A2,2 0 0,0 21,12.03A2,2 0 0,0 19,10.03H17V9.03C17,6.27 14.76,4.03 12,4.03C9.5,4.03 7.45,5.84 7.06,8.21C6.73,8.09 6.37,8.03 6,8.03A3,3 0 0,0 3,11.03A3,3 0 0,0 6,14.03M12,14.15C12.18,14.39 12.37,14.66 12.56,14.94C13,15.56 14,17.03 14,18C14,19.11 13.1,20 12,20A2,2 0 0,1 10,18C10,17.03 11,15.56 11.44,14.94C11.63,14.66 11.82,14.4 12,14.15M12,11.03L11.5,11.59C11.5,11.59 10.65,12.55 9.79,13.81C8.93,15.06 8,16.56 8,18A4,4 0 0,0 12,22A4,4 0 0,0 16,18C16,16.56 15.07,15.06 14.21,13.81C13.35,12.55 12.5,11.59 12.5,11.59", "weather-pouring": "M9,12C9.53,12.14 9.85,12.69 9.71,13.22L8.41,18.05C8.27,18.59 7.72,18.9 7.19,18.76C6.65,18.62 6.34,18.07 6.5,17.54L7.78,12.71C7.92,12.17 8.47,11.86 9,12M13,12C13.53,12.14 13.85,12.69 13.71,13.22L11.64,20.95C11.5,21.5 10.95,21.8 10.41,21.66C9.88,21.5 9.56,20.97 9.7,20.43L11.78,12.71C11.92,12.17 12.47,11.86 13,12M17,12C17.53,12.14 17.85,12.69 17.71,13.22L16.41,18.05C16.27,18.59 15.72,18.9 15.19,18.76C14.65,18.62 14.34,18.07 14.5,17.54L15.78,12.71C15.92,12.17 16.47,11.86 17,12M17,10V9A5,5 0 0,0 12,4C9.5,4 7.45,5.82 7.06,8.19C6.73,8.07 6.37,8 6,8A3,3 0 0,0 3,11C3,12.11 3.6,13.08 4.5,13.6V13.59C5,13.87 5.14,14.5 4.87,14.96C4.59,15.43 4,15.6 3.5,15.32V15.33C2,14.47 1,12.85 1,11A5,5 0 0,1 6,6C7,3.65 9.3,2 12,2C15.43,2 18.24,4.66 18.5,8.03L19,8A4,4 0 0,1 23,12C23,13.5 22.2,14.77 21,15.46V15.46C20.5,15.73 19.91,15.57 19.63,15.09C19.36,14.61 19.5,14 20,13.72V13.73C20.6,13.39 21,12.74 21,12A2,2 0 0,0 19,10H17Z", "weather-snowy": "M6,14A1,1 0 0,1 7,15A1,1 0 0,1 6,16A5,5 0 0,1 1,11A5,5 0 0,1 6,6C7,3.65 9.3,2 12,2C15.43,2 18.24,4.66 18.5,8.03L19,8A4,4 0 0,1 23,12A4,4 0 0,1 19,16H18A1,1 0 0,1 17,15A1,1 0 0,1 18,14H19A2,2 0 0,0 21,12A2,2 0 0,0 19,10H17V9A5,5 0 0,0 12,4C9.5,4 7.45,5.82 7.06,8.19C6.73,8.07 6.37,8 6,8A3,3 0 0,0 3,11A3,3 0 0,0 6,14M7.88,18.07L10.07,17.5L8.46,15.88C8.07,15.5 8.07,14.86 8.46,14.46C8.85,14.07 9.5,14.07 9.88,14.46L11.5,16.07L12.07,13.88C12.21,13.34 12.76,13.03 13.29,13.17C13.83,13.31 14.14,13.86 14,14.4L13.41,16.59L15.6,16C16.14,15.86 16.69,16.17 16.83,16.71C16.97,17.24 16.66,17.79 16.12,17.93L13.93,18.5L15.54,20.12C15.93,20.5 15.93,21.15 15.54,21.54C15.15,21.93 14.5,21.93 14.12,21.54L12.5,19.93L11.93,22.12C11.79,22.66 11.24,22.97 10.71,22.83C10.17,22.69 9.86,22.14 10,21.6L10.59,19.41L8.4,20C7.86,20.14 7.31,19.83 7.17,19.29C7.03,18.76 7.34,18.21 7.88,18.07Z", "weather-snowy-rainy": "M18.5,18.67C18.5,19.96 17.5,21 16.25,21C15,21 14,19.96 14,18.67C14,17.12 16.25,14.5 16.25,14.5C16.25,14.5 18.5,17.12 18.5,18.67M4,17.36C3.86,16.82 4.18,16.25 4.73,16.11L7,15.5L5.33,13.86C4.93,13.46 4.93,12.81 5.33,12.4C5.73,12 6.4,12 6.79,12.4L8.45,14.05L9.04,11.8C9.18,11.24 9.75,10.92 10.29,11.07C10.85,11.21 11.17,11.78 11,12.33L10.42,14.58L12.67,14C13.22,13.83 13.79,14.15 13.93,14.71C14.08,15.25 13.76,15.82 13.2,15.96L10.95,16.55L12.6,18.21C13,18.6 13,19.27 12.6,19.67C12.2,20.07 11.54,20.07 11.15,19.67L9.5,18L8.89,20.27C8.75,20.83 8.18,21.14 7.64,21C7.08,20.86 6.77,20.29 6.91,19.74L7.5,17.5L5.26,18.09C4.71,18.23 4.14,17.92 4,17.36M1,11A5,5 0 0,1 6,6C7,3.65 9.3,2 12,2C15.43,2 18.24,4.66 18.5,8.03L19,8A4,4 0 0,1 23,12A4,4 0 0,1 19,16A1,1 0 0,1 18,15A1,1 0 0,1 19,14A2,2 0 0,0 21,12A2,2 0 0,0 19,10H17V9A5,5 0 0,0 12,4C9.5,4 7.45,5.82 7.06,8.19C6.73,8.07 6.37,8 6,8A3,3 0 0,0 3,11C3,11.85 3.35,12.61 3.91,13.16C4.27,13.55 4.26,14.16 3.88,14.54C3.5,14.93 2.85,14.93 2.47,14.54C1.56,13.63 1,12.38 1,11Z", "weather-hail": "M6,14A1,1 0 0,1 7,15A1,1 0 0,1 6,16A5,5 0 0,1 1,11A5,5 0 0,1 6,6C7,3.65 9.3,2 12,2C15.43,2 18.24,4.66 18.5,8.03L19,8A4,4 0 0,1 23,12A4,4 0 0,1 19,16H18A1,1 0 0,1 17,15A1,1 0 0,1 18,14H19A2,2 0 0,0 21,12A2,2 0 0,0 19,10H17V9A5,5 0 0,0 12,4C9.5,4 7.45,5.82 7.06,8.19C6.73,8.07 6.37,8 6,8A3,3 0 0,0 3,11A3,3 0 0,0 6,14M10,18A2,2 0 0,1 12,20A2,2 0 0,1 10,22A2,2 0 0,1 8,20A2,2 0 0,1 10,18M14.5,16A1.5,1.5 0 0,1 16,17.5A1.5,1.5 0 0,1 14.5,19A1.5,1.5 0 0,1 13,17.5A1.5,1.5 0 0,1 14.5,16M10.5,12A1.5,1.5 0 0,1 12,13.5A1.5,1.5 0 0,1 10.5,15A1.5,1.5 0 0,1 9,13.5A1.5,1.5 0 0,1 10.5,12Z", "weather-lightning": "M6,16A5,5 0 0,1 1,11A5,5 0 0,1 6,6C7,3.65 9.3,2 12,2C15.43,2 18.24,4.66 18.5,8.03L19,8A4,4 0 0,1 23,12A4,4 0 0,1 19,16H18A1,1 0 0,1 17,15A1,1 0 0,1 18,14H19A2,2 0 0,0 21,12A2,2 0 0,0 19,10H17V9A5,5 0 0,0 12,4C9.5,4 7.45,5.82 7.06,8.19C6.73,8.07 6.37,8 6,8A3,3 0 0,0 3,11A3,3 0 0,0 6,14H7A1,1 0 0,1 8,15A1,1 0 0,1 7,16H6M12,11H15L13,15H15L11.25,22L12,17H9.5L12,11Z", "weather-lightning-rainy": "M4.5,13.59C5,13.87 5.14,14.5 4.87,14.96C4.59,15.44 4,15.6 3.5,15.33V15.33C2,14.47 1,12.85 1,11A5,5 0 0,1 6,6C7,3.65 9.3,2 12,2C15.43,2 18.24,4.66 18.5,8.03L19,8A4,4 0 0,1 23,12A4,4 0 0,1 19,16A1,1 0 0,1 18,15A1,1 0 0,1 19,14A2,2 0 0,0 21,12A2,2 0 0,0 19,10H17V9A5,5 0 0,0 12,4C9.5,4 7.45,5.82 7.06,8.19C6.73,8.07 6.37,8 6,8A3,3 0 0,0 3,11C3,12.11 3.6,13.08 4.5,13.6V13.59M9.5,11H12.5L10.5,15H12.5L8.75,22L9.5,17H7L9.5,11M17.5,18.67C17.5,19.96 16.5,21 15.25,21C14,21 13,19.96 13,18.67C13,17.12 15.25,14.5 15.25,14.5C15.25,14.5 17.5,17.12 17.5,18.67Z", "weather-windy": "M4,10A1,1 0 0,1 3,9A1,1 0 0,1 4,8H12A2,2 0 0,0 14,6A2,2 0 0,0 12,4C11.45,4 10.95,4.22 10.59,4.59C10.2,5 9.56,5 9.17,4.59C8.78,4.2 8.78,3.56 9.17,3.17C9.9,2.45 10.9,2 12,2A4,4 0 0,1 16,6A4,4 0 0,1 12,10H4M19,12A1,1 0 0,0 20,11A1,1 0 0,0 19,10C18.72,10 18.47,10.11 18.29,10.29C17.9,10.68 17.27,10.68 16.88,10.29C16.5,9.9 16.5,9.27 16.88,8.88C17.42,8.34 18.17,8 19,8A3,3 0 0,1 22,11A3,3 0 0,1 19,14H5A1,1 0 0,1 4,13A1,1 0 0,1 5,12H19M18,18H4A1,1 0 0,1 3,17A1,1 0 0,1 4,16H18A3,3 0 0,1 21,19A3,3 0 0,1 18,22C17.17,22 16.42,21.66 15.88,21.12C15.5,20.73 15.5,20.1 15.88,19.71C16.27,19.32 16.9,19.32 17.29,19.71C17.47,19.89 17.72,20 18,20A1,1 0 0,0 19,19A1,1 0 0,0 18,18Z", "alert-circle-outline": "M11,15H13V17H11V15M11,7H13V13H11V7M12,2C6.47,2 2,6.5 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20Z"};
+const E = ENGINE;
+const CONDS = ['sunny', 'clear-night', 'partlycloudy', 'cloudy', 'fog', 'rainy', 'pouring', 'snowy', 'snowy-rainy', 'hail', 'lightning', 'lightning-rainy', 'windy', 'exceptional'];
+const COND_TEXT = { sunny: 'Sunny', 'clear-night': 'Clear', partlycloudy: 'Partly cloudy', cloudy: 'Cloudy', fog: 'Fog', rainy: 'Rain', pouring: 'Pouring', snowy: 'Snow', 'snowy-rainy': 'Sleet', hail: 'Hail', lightning: 'Lightning', 'lightning-rainy': 'Storms', windy: 'Windy', exceptional: 'Extreme' };
+const COND_ICON = { sunny: ['weather-sunny', '#FFB300'], 'clear-night': ['weather-night', '#FFE082'], partlycloudy: ['weather-partly-cloudy', '#CFD8DC'], cloudy: ['weather-cloudy', '#CFD8DC'], fog: ['weather-fog', '#CFD8DC'], rainy: ['weather-rainy', '#4FC3F7'], pouring: ['weather-pouring', '#4FC3F7'], snowy: ['weather-snowy', '#E1F5FE'], 'snowy-rainy': ['weather-snowy-rainy', '#4FC3F7'], hail: ['weather-hail', '#E1F5FE'], lightning: ['weather-lightning', '#FFEB3B'], 'lightning-rainy': ['weather-lightning-rainy', '#FFEB3B'], windy: ['weather-windy', '#CFD8DC'], exceptional: ['alert-circle-outline', '#EF5350'] };
+const KIND_NAME = { clear: 'clear: glow from distance-squared table', cloud: 'cumulus: glow + cloud texture', cirrus: 'cirrus: glow + stretched texture', stratus: 'overcast: two cloud layers', rain: 'rain: cloud layer + streak tile', fog: 'fog: two drifting haze layers' };
+
+const S = { fps: 3, paused: false, overlay: true, shadow: true, tms: 0, fontOK: false };
+const views = [];
+const $ = (id) => document.getElementById(id);
+
+function bandName(el) {
+  if (el < -12) return 'night'; if (el < -4) return 'blue hour / dusk'; if (el < 1.5) return 'sunrise / sunset';
+  if (el < 10) return 'golden hour'; if (el < 35) return 'morning / afternoon'; return 'midday';
+}
+
+/* ---------- overlay (drawn by the clock after the background, full brightness) ---------- */
+const ovlCache = new Map();
+const ASC = 0.927, DESC = 0.244;   // Roboto line metrics; ESPHome centres on ascent+descent
+function text(ctx, s, x, y, size, weight, col, shadow) {
+  ctx.font = `${weight} ${size}px Roboto, Arial, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  const by = y + (ASC - DESC) / 2 * size;
+  if (shadow) { ctx.fillStyle = '#000'; ctx.fillText(s, x + 1, by + 1); }
+  ctx.fillStyle = col; ctx.fillText(s, x, by);
+}
+function icon(ctx, name, cx, cy, size, col, shadow) {
+  const d = ICONS[name]; if (!d) return; const p = new Path2D(d), k = size / 24;
+  const draw = (dx, c) => { ctx.save(); ctx.translate(cx - size / 2 + dx, cy - size / 2 + dx); ctx.scale(k, k); ctx.fillStyle = c; ctx.fill(p); ctx.restore(); };
+  if (shadow) draw(1, '#000'); draw(0, col);
+}
+function overlayFor(mode, cond) {
+  const key = mode + '|' + cond + '|' + S.shadow + '|' + S.fontOK;
+  if (ovlCache.has(key)) return ovlCache.get(key);
+  const c = document.createElement('canvas'); c.width = 240; c.height = 240; const g = c.getContext('2d'), sh = S.shadow;
+  if (mode === 'B') {
+    text(g, '14:35', 120, 65, 72, 500, '#FFFFFF', sh);
+    text(g, 'Sat 12 Dec', 120, 120, 20, 400, '#CFD8DC', sh);
+    const [ic, col] = COND_ICON[cond]; icon(g, ic, 40, 170, 40, col, sh);
+    text(g, '24°', 120, 170, 36, 400, '#FFB300', sh);
+    text(g, '58%', 195, 170, 36, 400, '#FFFFFF', sh);
+    text(g, COND_TEXT[cond], 120, 215, 20, 400, '#CFD8DC', sh);
+  } else {
+    text(g, '14:35', 120, 95, 72, 500, '#FFFFFF', sh);
+    text(g, 'Sat 12 Dec', 120, 145, 20, 400, '#CFD8DC', sh);
+    text(g, 'No weather data', 120, 195, 20, 400, '#CFD8DC', sh);
+  }
+  ovlCache.set(key, c); return c;
+}
+
+/* ---------- views ---------- */
+function addView(canvas, spec) {
+  const ctx = canvas.getContext('2d'), img = ctx.createImageData(240, 240);
+  const v = Object.assign({ canvas, ctx, img, out: new Uint32Array(img.data.buffer), visible: true, dirty: true }, spec);
+  views.push(v); return v;
+}
+function fmtOps(i, extra) {
+  return `per-pixel ops ≈ <b>${i.total}</b>, tables = <b>${i.flashKB.toFixed(1)} KB</b>` +
+    `<span class="det">${i.inner} inner + ${i.row.toFixed(1)} row palette (amortised); ${i.lk} lookups/px; RAM ${i.ramKB.toFixed(1)} KB; Bayer 4×4 dither ${E.OPT.dither ? 'on' : 'off'}${extra ? '; ' + extra : ''}</span>`;
+}
+function renderView(v) {
+  const frameMs = 1000 / S.fps;
+  if (v.type === 'sky') {
+    const F = E.renderSky(v.cond, v.el, S.tms, frameMs, v.out);
+    if (v.opsEl) { const info = E.skyOpsInfo(F); const html = fmtOps(info, (KIND_NAME[F.kind] || '') + (info.extra ? ' ' + info.extra : '')); if (v.opsEl._h !== html) { v.opsEl.innerHTML = html; v.opsEl._h = html; } }
+  } else {
+    E.renderFun(v.idx, S.tms, v.out);
+  }
+  v.ctx.putImageData(v.img, 0, 0);
+  if (S.overlay) v.ctx.drawImage(overlayFor(v.type === 'sky' ? 'B' : 'N', v.cond || ''), 0, 0);
+  v.dirty = false;
+}
+
+/* ---------- build the page ---------- */
+const condSel = $('cond');
+CONDS.forEach(c => { const o = document.createElement('option'); o.value = c; o.textContent = c; condSel.appendChild(o); });
+condSel.value = 'partlycloudy';
+const mainView = addView($('mainCanvas'), { type: 'sky', cond: 'partlycloudy', el: 55, opsEl: $('mainOps') });
+function updMain() {
+  mainView.cond = condSel.value; mainView.el = +$('el').value; mainView.dirty = true;
+  $('elv').textContent = (mainView.el > 0 ? '+' : '') + mainView.el.toFixed(1) + '°'; $('elband').textContent = '(' + bandName(mainView.el) + ')';
+  $('mainCap').innerHTML = `<span class="tag">1-B</span><b>${mainView.cond}</b> &ldquo;${COND_TEXT[mainView.cond]}&rdquo;, 2&times; (each device pixel is 2&times;2 here)`;
+}
+condSel.addEventListener('change', updMain); $('el').addEventListener('input', updMain);
+$('now').addEventListener('click', () => {
+  const d = new Date(), lat = (+$('lat').value || 0) * Math.PI / 180;
+  const doy = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 86400000);
+  const decl = 23.44 * Math.PI / 180 * Math.sin(2 * Math.PI * (284 + doy) / 365);
+  const lon = -d.getTimezoneOffset() / 60 * 15, utcH = d.getUTCHours() + d.getUTCMinutes() / 60;
+  const solar = utcH + lon / 15, H = (solar - 12) * 15 * Math.PI / 180;
+  const el = Math.asin(Math.sin(lat) * Math.sin(decl) + Math.cos(lat) * Math.cos(decl) * Math.cos(H)) * 180 / Math.PI;
+  $('el').value = Math.max(-18, Math.min(60, Math.round(el * 2) / 2)); updMain();
+});
+updMain();
+
+function fig(parent, cls, capHTML, withOps) {
+  const f = document.createElement('figure'), c = document.createElement('canvas'); c.width = 240; c.height = 240; c.className = cls;
+  let ops = null;
+  if (withOps === 'top') { ops = document.createElement('div'); ops.className = 'ops'; f.appendChild(ops); }
+  f.appendChild(c);
+  const cap = document.createElement('figcaption'); cap.innerHTML = capHTML; f.appendChild(cap);
+  if (withOps === 'cap') { ops = document.createElement('div'); ops.className = 'ops'; cap.appendChild(ops); }
+  parent.appendChild(f); return { c, ops };
+}
+CONDS.forEach((c, i) => {
+  const el = c === 'clear-night' ? -14 : 55;
+  const { c: cv, ops } = fig($('condGrid'), 'c1', `<span class="tag">1-B</span><b>${c}</b> &ldquo;${COND_TEXT[c]}&rdquo;`, 'cap');
+  addView(cv, { type: 'sky', cond: c, el, opsEl: ops });
+});
+[[-15, 'night'], [-5, 'blue hour'], [0, 'sunrise / sunset'], [6, 'golden hour'], [20, 'morning'], [55, 'midday']].forEach(([el, n]) => {
+  const { c: cv } = fig($('timeGrid'), 'c1', `<span class="tag">1-B</span>partly cloudy, <b>${n}</b> (${el > 0 ? '+' : ''}${el}&deg;)`);
+  addView(cv, { type: 'sky', cond: 'partlycloudy', el });
+});
+E.FUN.forEach((f, i) => {
+  const { c: cv, ops } = fig($('funGrid'), 'c2', `<span class="tag">${f.id}</span><b>${f.name}</b>. <span class="muted">${f.note}.</span>`, 'top');
+  ops.innerHTML = fmtOps(E.funOpsInfo(i), '');
+  addView(cv, { type: 'fun', idx: i, opsEl: ops, funOps: true });
+});
+
+/* ---------- footer: rules + cost table ---------- */
+let flashAll = 0; for (const k in E.FLASH) flashAll += E.FLASH[k];
+$('rules').innerHTML = `ESP32-C2: 120 MHz single-core RISC-V, no FPU worth using per pixel, about 45 KB free RAM and no full frame buffer. The screen (240&times;240) is rendered in 4 horizontal strips of 60 rows (strip buffer 28.8 KB), and each pixel's RGB565 colour is computed in C++. Per pixel: integer add/sub/shift/and/or/compare, occasionally one integer multiply, and table lookups; no float, sqrt, trig or pow. Float is used only per frame (palettes, glow and lookup tables, sprite positions) or per row (perspective plane mapping, which can also be done in fixed point). Every pixel reads a per-row palette of up to 24 levels &times; 4 x-phases that already contains the ordered <b>Bayer 4&times;4 dither</b> for that row, so gradients do not band at RGB565. Level steps (glow, lava, aurora) are dithered in the same 4&times;4 pattern. Stars, sun, moon, flakes, hail and the lightning bolt are stamped into the strip after the background (about 20 ops per stamped pixel, a few hundred pixels). Text and icons are drawn afterwards at full brightness; the optional shadow draws them a second time in black at +1,+1. Flash tables for all options together: <b>${(flashAll / 1024).toFixed(1)} KB</b> of the 96 KB budget. Target 2&ndash;4 fps. At about 1.5 cycles per op, 20 ops &times; 57,600 pixels is roughly 15 ms of CPU per frame before SPI transfer and flash-cache misses; that is an estimate, not a measurement.`;
+(function () {
+  const rows = [];
+  const kinds = {};
+  CONDS.forEach(c => { const F = E.renderSky(c, 55, 0, 333, new Uint32Array(57600)); (kinds[F.kind] = kinds[F.kind] || { conds: [], info: E.skyOpsInfo(F), extras: [] }).conds.push(c); const x = E.skyOpsInfo(F).extra; if (x) kinds[F.kind].extras.push(c + ': ' + x); });
+  for (const k in kinds) { const v = kinds[k], i = v.info; rows.push([`1-B ${KIND_NAME[k]}`, v.conds.join(', '), i.inner, i.row.toFixed(1), i.total, i.lk, i.flashKB.toFixed(1), i.ramKB.toFixed(1), v.extras.join('; ')]); }
+  E.FUN.forEach((f, idx) => { const i = E.funOpsInfo(idx); rows.push([`${f.id} ${f.name}`, 'no weather data', i.inner, i.row.toFixed(1), i.total, i.lk, i.flashKB.toFixed(1), i.ramKB.toFixed(1), f.note]); });
+  $('opsTable').innerHTML = '<table><tr><th>Option / kernel</th><th>Used for</th><th>inner ops/px</th><th>row palette ops/px</th><th>total ops/px</th><th>lookups/px</th><th>flash tables KB</th><th>RAM tables KB</th><th>Notes</th></tr>' +
+    rows.map(r => '<tr>' + r.map((c, j) => `<td${j >= 2 && j <= 7 ? ' class="n"' : ''}>${c}</td>`).join('') + '</tr>').join('') + '</table>' +
+    '<p class="muted">Inner ops are hand-counted from the loops (including the store and loop step). Row palette = levels &times; 4 phases &times; about 18 ops, divided by 240 pixels. Flash tables are shared between options; the RAM column is per-frame lookup tables only, not the strip buffer.</p>';
+})();
+
+/* ---------- controls ---------- */
+$('fps').addEventListener('change', (e) => { S.fps = +e.target.value; });
+$('pause').addEventListener('click', (e) => { S.paused = !S.paused; e.target.textContent = S.paused ? 'Play' : 'Pause'; e.target.classList.toggle('on', S.paused); });
+$('ovl').addEventListener('change', (e) => { S.overlay = e.target.checked; views.forEach(v => v.dirty = true); });
+$('shadow').addEventListener('change', (e) => { S.shadow = e.target.checked; views.forEach(v => v.dirty = true); });
+$('dither').addEventListener('change', (e) => { E.OPT.dither = e.target.checked; views.forEach(v => { v.dirty = true; if (v.funOps) v.opsEl.innerHTML = fmtOps(E.funOpsInfo(v.idx), ''); }); });
+
+/* ---------- off-screen pause ---------- */
+if ('IntersectionObserver' in window) {
+  const io = new IntersectionObserver((ents) => ents.forEach(en => { const v = views.find(x => x.canvas === en.target); if (v) { v.visible = en.isIntersecting; if (v.visible) v.dirty = true; } }), { rootMargin: '80px' });
+  views.forEach(v => io.observe(v.canvas));
+}
+
+/* ---------- scheduler: all canvases share one clock and render at the selected fps ---------- */
+let last = 0;
+function tick(now) {
+  const step = 1000 / S.fps;
+  if (!S.paused && now - last >= step - 4) {
+    last = now; S.tms += step;
+    for (const v of views) if (v.visible) renderView(v);
+  } else {
+    for (const v of views) if (v.visible && v.dirty) renderView(v);
+  }
+  requestAnimationFrame(tick);
+}
+
+/* ---------- font, then start ---------- */
+(async function start() {
+  try {
+    const bin = atob(FONT_B64), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const ff = new FontFace('Roboto', bytes.buffer, { weight: '100 900' });
+    await ff.load(); document.fonts.add(ff); S.fontOK = true; $('status').textContent = 'Roboto embedded and loaded';
+  } catch (err) { $('status').textContent = 'Roboto failed to load; overlay uses a fallback font'; }
+  views.forEach(v => v.dirty = true);
+  requestAnimationFrame(tick);
+})();
+
+</script>
+</body>
+</html>

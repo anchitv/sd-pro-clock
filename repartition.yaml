@@ -1,0 +1,90 @@
+# One-shot firmware that rewrites the flash partition table over Wi-Fi (see repartition/).
+# Upload it to the clock while the clock runs from app0; it replaces the table at 0x8000
+# with the target layout in partitions.csv and reboots. It has no display and no other components.
+#
+# Built with the default ESPHome partition table; that does not matter for an OTA upload, the
+# device keeps its own table. Size must stay at or below 786,432 bytes (the stock 768 KB slot).
+
+esphome:
+  name: sd-pro-clock
+  friendly_name: SD Pro Clock
+  build_path: build/repartition   # relative to .esphome/, so artifacts land in .esphome/build/repartition
+  includes:
+    - repartition
+  on_boot:
+    priority: -100   # after the network stack is up
+    then:
+      # 90 s: safe_mode confirms the running image after 60 s; run() confirms it too, but waiting
+      # also leaves time to attach a log viewer.
+      - delay: 90s
+      - lambda: |-
+          id(rp_status) = (int) repartition::run();
+          id(rp_text).publish_state(repartition::status_text(id(rp_status)));
+      - if:
+          condition:
+            lambda: return id(rp_status) == (int) repartition::Status::WRITE_OK;
+          then:
+            - delay: 3s
+            - lambda: esp_restart();
+
+esp32:
+  variant: esp32c2
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      # The board has a 26 MHz crystal; ESP-IDF assumes 40 MHz otherwise and
+      # Wi-Fi would not work.
+      CONFIG_XTAL_FREQ_26: y
+      # Size trimming (see the size note above).
+      CONFIG_NEWLIB_NANO_FORMAT: y            # use the printf in the C2's ROM
+      CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT: y
+      CONFIG_ESP_ERR_TO_NAME_LOOKUP: n
+      CONFIG_ESP_WIFI_ENABLE_WPA3_SAE: n
+      CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT: n
+      # Allow esp_flash_erase_region/esp_flash_write on the partition table sector (0x8000).
+      CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED: y
+
+logger:
+  level: INFO
+
+api:
+  reboot_timeout: 0s   # this file only: never auto-reboot, the partition table may be in an unknown state
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    encryption: {}   # reuses the api encryption key
+
+# Your Wi-Fi was set through the captive portal earlier and is saved on the
+# device. The portal itself was removed to fit the update slot. If the clock
+# can't connect, it opens the "SD-Pro-Clock" AP: join it and push an update to
+# 192.168.4.1 with wifi ssid/password added here (or captive_portal: restored).
+wifi:
+  reboot_timeout: 0s   # this file only: never auto-reboot, the partition table may be in an unknown state
+  ap:
+    ssid: "SD-Pro-Clock"
+    password: !secret ap_password
+
+# Outcome of repartition::run(), a repartition::Status stored as an int.
+globals:
+  - id: rp_status
+    type: int
+    restore_value: no
+    initial_value: '0'
+
+text_sensor:
+  - platform: template
+    id: rp_text
+    name: "Repartition status"
+
+# While FAILED, repeat the warning so a log viewer attached later still sees it.
+interval:
+  - interval: 10s
+    then:
+      - if:
+          condition:
+            lambda: return id(rp_status) == (int) repartition::Status::FAILED;
+          then:
+            - lambda: repartition::log_failed();

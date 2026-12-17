@@ -1,0 +1,17 @@
+# Gitignore settings for ESPHome
+# This is an example and may include too much for your use-case.
+# You can modify this file to suit your needs.
+/.esphome/
+/secrets.yaml
+
+# Python caches, bench build output, generated tools output, firmware images
+__pycache__/
+.pytest_cache/
+/tools/bench/build/
+/tools/bench/build-ref/
+/tools/out/
+*.bin
+
+# Local design notes and plans (not published)
+/docs/
+/previews/decisions-so-far.md
