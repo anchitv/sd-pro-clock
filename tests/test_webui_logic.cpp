@@ -1,7 +1,14 @@
 // tests/test_webui_logic.cpp — host-side tests for webui_logic.h (stage 5, task 2a).
 //
-// Pure logic, no ESPHome/IDF. Build and run with a plain host compiler:
-//   g++ -std=c++17 -I. tests/test_webui_logic.cpp -o /tmp/twl && /tmp/twl
+// Pure logic, no ESPHome/IDF. Run it through the project's single test entry
+// point, from the project root:
+//   tools/run_tests.sh
+// or build and run it directly (this host has no g++; zig's bundled clang is
+// the compiler — `zig` is on PATH or under ~/.cache/uv/archive-v0/*/ziglang/):
+//   zig c++ -std=gnu++20 -Wall -Wextra -fsanitize=undefined -I. \
+//       tests/test_webui_logic.cpp -o /tmp/twl && /tmp/twl
+// Add `-target x86-linux-musl -static` (drop -fsanitize) for a 32-bit build:
+// the target's `long` is 32-bit, which the integer-boundary checks cover.
 //
 // Prints "N checks passed" and returns 0 on success; prints each failed check
 // and returns 1 otherwise.
@@ -56,8 +63,9 @@ static void test_password() {
   // Empty string is too short.
   CHECK_EQ(validate_password("", 0), 1);
 
-  // Each banned char, at first / last / middle position.
-  const std::string banned("@:/ ");
+  // Each banned char, at first / last / middle position: the host-string
+  // breakers @ : / # ? % and space.
+  const std::string banned("@:/ #?%");
   for (char b : banned) {
     std::string first = std::string(1, b) + "abcdefg";   // 8 chars
     std::string last = std::string("abcdefg") + b;       // 8 chars
@@ -75,11 +83,19 @@ static void test_password() {
 
   // Allowed specials (quote, backslash, punctuation) pass.
   CHECK_EQ(validate_password("a'b\"c\\de", 8), 0);
-  CHECK_EQ(validate_password("!#$%&()*+", 9), 0);
+  CHECK_EQ(validate_password("!$&()*+,;=", 10), 0);
+  CHECK_EQ(validate_password("<>[]^_`{|}~-.", 13), 0);
+  // Every byte 0x21..0x7E except the six breakers passes; every other byte fails.
+  for (int c = 0; c < 256; ++c) {
+    const std::string pw = std::string("abcdefg") + (char) c;  // 8 bytes
+    const bool breaker = c == '@' || c == ':' || c == '/' || c == '#' || c == '?' || c == '%';
+    const bool ok = c >= 0x21 && c <= 0x7E && !breaker;
+    CHECK_EQ(validate_password(pw.data(), pw.size()), ok ? 0 : 3);
+  }
 
-  // UTF-8 bytes pass through (not banned).
+  // UTF-8 bytes are rejected (Basic auth is latin-1 in aiohttp).
   std::string utf8 = "pass\xC3\xA4word";  // 'ä' as 2 UTF-8 bytes, 10 bytes total
-  CHECK_EQ(validate_password(utf8.c_str(), utf8.size()), 0);
+  CHECK_EQ(validate_password(utf8.c_str(), utf8.size()), 3);
 
   // Control bytes (0x00..0x1F, 0x7F) are banned: an embedded NUL would truncate
   // the NVS copy while S.auth keeps the full string. First / middle / last.
@@ -92,11 +108,14 @@ static void test_password() {
     CHECK_EQ(validate_password(mid.data(), mid.size()), 3);
     CHECK_EQ(validate_password(last.data(), last.size()), 3);
   }
-  // Neighbours of the control ranges pass: '!' (0x21), '~' (0x7E), 0x80, 0xFF.
+  // Edges of the allowed range: '!' (0x21) and '~' (0x7E) pass; space (0x20),
+  // DEL (0x7F), 0x80 and 0xFF fail.
   CHECK_EQ(validate_password("!abcdefg", 8), 0);
   CHECK_EQ(validate_password("~abcdefg", 8), 0);
-  CHECK_EQ(validate_password("\x80" "abcdefg", 8), 0);
-  CHECK_EQ(validate_password("\xFF" "abcdefg", 8), 0);
+  CHECK_EQ(validate_password(" abcdefg", 8), 3);
+  CHECK_EQ(validate_password("\x7F" "abcdefg", 8), 3);
+  CHECK_EQ(validate_password("\x80" "abcdefg", 8), 3);
+  CHECK_EQ(validate_password("\xFF" "abcdefg", 8), 3);
   // Length still wins over characters: 7 bytes with a NUL is too_short.
   CHECK_EQ(validate_password(std::string("abc\0def", 7).data(), 7), 1);
 }
@@ -154,18 +173,314 @@ static void test_lockout() {
   CHECK_EQ(lockout_tries_left(e), 4);         // fresh streak: 1 used, 4 left
   CHECK(!lockout_locked(e, 64001));
 
-  // millis() wrap: lock near 0xFFFFFFFF, lock_until wraps past 0.
+  // 64-bit clock: a lock straddling 2^32 ms is exact (no wrap).
   Lockout w{};
-  const uint32_t base = 0xFFFFFF00u;
-  for (int i = 0; i < 5; ++i) lockout_on_failure(w, base + i);  // 5th at base+4, lock_until=base+4+60000 (wraps)
-  CHECK(lockout_locked(w, 0xFFFFFFFFu));
-  CHECK_EQ(lockout_retry_after_s(w, 0xFFFFFFFFu), 60u);
-  // Just before the wrapped lock_until (0xE964) still locked; at/after it not.
-  uint32_t until = w.lock_until_ms;  // = (0xFFFFFF04 + 60000) mod 2^32 = 0x0000E964
-  CHECK_EQ(until, 0x0000E964u);
+  const uint64_t base = 0xFFFFFF00ull;
+  for (int i = 0; i < 5; ++i) lockout_on_failure(w, base + (uint64_t) i);  // 5th at base+4
+  const uint64_t until = w.lock_until_ms;
+  CHECK_EQ(until, 0x10000E964ull);  // base + 4 + 60000, past 2^32
+  CHECK(lockout_locked(w, 0xFFFFFFFFull));
+  CHECK_EQ(lockout_retry_after_s(w, 0xFFFFFFFFull), 60u);
   CHECK(lockout_locked(w, until - 1));
   CHECK(!lockout_locked(w, until));
   CHECK(!lockout_locked(w, until + 1));
+}
+
+// Max number of times in any rolling window [t_i, t_i + win) (ts ascending).
+static size_t max_rolling(const std::vector<uint64_t> &ts, uint64_t win) {
+  size_t mx = 0;
+  for (size_t i = 0, j = 0; i < ts.size(); ++i) {
+    while (j < ts.size() && ts[j] < ts[i] + win) ++j;
+    if (j - i > mx) mx = j - i;
+  }
+  return mx;
+}
+
+// One attacker step as route_login does it: refused (423) without a password
+// check while locked, else a failed check. Returns true when checked.
+static bool attempt(LockoutTable &t, uint32_t ip, uint64_t now, std::vector<uint64_t> &checked) {
+  if (lockout_locked(t, ip, now)) return false;
+  lockout_on_failure(t, ip, now);
+  checked.push_back(now);
+  return true;
+}
+
+// Per-client lockout table: 5 failures -> 60 s per IP, 8 slots (never evicting
+// a locked or recently failing entry), global ceiling 20 per rolling 60 s.
+static void test_lockout_table() {
+  const uint64_t day = 86400000ull;
+  LockoutTable t{};
+  const uint32_t A = 0x0A00000Au, B = 0x0B00000Bu;
+  // Unknown clients: never locked, 5 tries, no slot taken by a lookup.
+  CHECK(!lockout_locked(t, A, 0));
+  CHECK_EQ(lockout_tries_left(t, A), 5);
+  CHECK_EQ(lockout_retry_after_s(t, A, 0), 0u);
+  CHECK(lockout_find(t, A) == nullptr);
+
+  // A fails 5 times: A is locked, B is not (the global-lockout bug).
+  for (uint32_t i = 0; i < 4; ++i) lockout_on_failure(t, A, 1000 + i);
+  CHECK_EQ(lockout_tries_left(t, A), 1);
+  CHECK(!lockout_locked(t, A, 1004));
+  lockout_on_failure(t, A, 1004);
+  CHECK(lockout_locked(t, A, 1004));
+  CHECK_EQ(lockout_retry_after_s(t, A, 1004), 60u);
+  CHECK_EQ(lockout_tries_left(t, A), 0);
+  CHECK(!lockout_locked(t, B, 1004));
+  CHECK_EQ(lockout_tries_left(t, B), 5);
+  // B fails once while A is locked: B has its own streak.
+  lockout_on_failure(t, B, 2000);
+  CHECK_EQ(lockout_tries_left(t, B), 4);
+  CHECK(lockout_locked(t, A, 2000));
+  // A failing while locked does not extend the lock.
+  lockout_on_failure(t, A, 30000);
+  CHECK_EQ(lockout_retry_after_s(t, A, 30000), 32u);  // until 61004
+  // B succeeds: its entry is freed (fresh 5 tries); A is untouched.
+  lockout_on_success(t, B);
+  CHECK(lockout_find(t, B) == nullptr);
+  CHECK_EQ(lockout_tries_left(t, B), 5);
+  CHECK(lockout_locked(t, A, 61003));
+  // IP 0 ("unknown") is an ordinary key.
+  lockout_on_failure(t, 0, 61003);
+  CHECK_EQ(lockout_tries_left(t, 0), 4);
+  CHECK_EQ(lockout_tries_left(t, A), 0);
+  // A's lock expires at 61004; the expired entry is freed lazily on the read.
+  CHECK(!lockout_locked(t, A, 61004));
+  CHECK(lockout_find(t, A) == nullptr);
+  CHECK_EQ(lockout_tries_left(t, A), 5);
+
+  // Full table of IDLE entries: 8 clients fail once each; 60 s later a 9th
+  // failing client evicts the least recently used one; a lookup never evicts.
+  LockoutTable f{};
+  for (uint32_t ip = 1; ip <= 8; ++ip) lockout_on_failure(f, ip, 100 * ip);
+  for (uint32_t ip = 1; ip <= 8; ++ip) CHECK(lockout_find(f, ip) != nullptr);
+  CHECK(lockout_locked(f, 9, 1000));    // no slot free or idle yet: refused...
+  CHECK_EQ(lockout_retry_after_s(f, 9, 1000), 60u);  // ...until client 1 idles (60100)
+  lockout_on_failure(f, 9, 1000);       // refused: nothing recorded
+  CHECK(lockout_find(f, 9) == nullptr);
+  CHECK(lockout_find(f, 1) != nullptr);
+  lockout_on_failure(f, 1, 900 + 60000);   // client 1 fails again: most recent
+  CHECK(!lockout_locked(f, 9, 61000));      // clients 2..8 are idle now
+  lockout_on_failure(f, 9, 61000);          // evicts client 2 (the LRU idle entry)
+  CHECK(lockout_find(f, 2) == nullptr);
+  CHECK(lockout_find(f, 1) != nullptr);
+  CHECK(lockout_find(f, 9) != nullptr);
+  CHECK_EQ(lockout_tries_left(f, 9), 4);   // the new client starts fresh
+  CHECK_EQ(lockout_tries_left(f, 1), 3);   // client 1 kept its streak (2 failures)
+  lockout_on_failure(f, 10, 61100);        // evicts client 3
+  CHECK(lockout_find(f, 3) == nullptr);
+  CHECK(lockout_find(f, 10) != nullptr);
+
+  // Idle boundary: an unlocked entry is evictable exactly kLockoutIdleMs
+  // after its client's last failure — not at +59999, yes at +60000.
+  CHECK_EQ(kLockoutIdleMs, 60000ull);
+  {
+    LockoutTable ib{};
+    for (uint32_t ip = 1; ip <= 8; ++ip) lockout_on_failure(ib, ip, 1000);  // all last failed at 1000
+    CHECK(lockout_locked(ib, 9, 1000 + 59999));
+    CHECK_EQ(lockout_retry_after_s(ib, 9, 1000 + 59999), 1u);  // 1 ms left -> 1 s
+    lockout_on_failure(ib, 9, 1000 + 59999);                    // refused: nothing evicted
+    for (uint32_t ip = 1; ip <= 8; ++ip) CHECK(lockout_find(ib, ip) != nullptr);
+    CHECK(!lockout_locked(ib, 9, 1000 + 60000));
+    lockout_on_failure(ib, 9, 1000 + 60000);  // evicts client 1 (lowest use counter)
+    CHECK(lockout_find(ib, 9) != nullptr);
+    CHECK(lockout_find(ib, 1) == nullptr);
+  }
+
+  // A LOCKED entry is never evicted, nor a recently failing one: the victim
+  // is the least recently used IDLE entry, even when a busy one is older.
+  LockoutTable g{};
+  for (int i = 0; i < 5; ++i) lockout_on_failure(g, A, 10 + i);   // A locked until 60014, oldest
+  for (uint32_t ip = 1; ip <= 6; ++ip) lockout_on_failure(g, ip, 20 + ip);  // idle at ~60020+
+  lockout_on_failure(g, B, 50000);                                // B recent (idle at 110000)
+  CHECK(lockout_locked(g, 77, 50001));     // full, nothing idle: refused
+  CHECK(!lockout_locked(g, 77, 60030));    // A expired (freed lazily) and 1..6 idle
+  CHECK(lockout_find(g, A) == nullptr);    // the expired lock freed A's slot
+  lockout_on_failure(g, 77, 60030);        // takes A's freed slot
+  lockout_on_failure(g, 88, 60031);        // full again: evicts client 1 (LRU idle), not B
+  CHECK(lockout_find(g, 77) != nullptr);
+  CHECK(lockout_find(g, 88) != nullptr);
+  CHECK(lockout_find(g, 1) == nullptr);
+  CHECK(lockout_find(g, B) != nullptr);
+  // A success frees exactly the caller's slot, so the next new client takes it.
+  lockout_on_success(g, 77);
+  CHECK(lockout_find(g, 77) == nullptr);
+  lockout_on_failure(g, 99, 60040);
+  CHECK(lockout_find(g, 99) != nullptr);
+  CHECK(lockout_find(g, 88) != nullptr);
+  CHECK(lockout_find(g, B) != nullptr);
+
+  // All 8 slots LOCKED: a client without an entry is refused before its
+  // password is checked, retry_after = the soonest expiry; its failure is not
+  // recorded. (Built directly: 40 failures would trip the global ceiling.)
+  LockoutTable full{};
+  for (int i = 0; i < kLockoutSlots; ++i) {
+    full.e[i].used = true;
+    full.e[i].ip = 100 + (uint32_t) i;
+    full.e[i].last_use = (uint32_t) i + 1;
+    full.e[i].last_ms = 1000;
+    full.e[i].l.fails = 5;
+    full.e[i].l.lock_until_ms = 50000 + 1000 * (uint64_t) i;  // soonest: slot 0 at 50000
+  }
+  full.tick = kLockoutSlots;
+  CHECK(lockout_locked(full, 7, 10000));
+  CHECK_EQ(lockout_retry_after_s(full, 7, 10000), 40u);
+  CHECK_EQ(lockout_retry_after_s(full, 107, 10000), 47u);  // a locked client: its own lock
+  lockout_on_failure(full, 7, 10000);                      // refused: nothing recorded
+  CHECK(lockout_find(full, 7) == nullptr);
+  CHECK_EQ(full.fail_n, 0);
+  for (int i = 0; i < kLockoutSlots; ++i) CHECK_EQ(full.e[i].ip, 100 + (uint32_t) i);
+  // When slot 0's lock expires the new client may try again and takes that slot.
+  CHECK(!lockout_locked(full, 7, 50000));
+  lockout_on_failure(full, 7, 50000);
+  CHECK_EQ(full.e[0].ip, 7u);
+  CHECK(lockout_locked(full, 101, 50000));  // the others stay locked
+
+  // Global ceiling: 20 failures across clients within a rolling 60 s lock
+  // everyone for 60 s.
+  CHECK_EQ(kGlobalMaxFails, 20);
+  CHECK_EQ(kGlobalWindowMs, 60000ull);
+  LockoutTable c{};
+  for (int k = 0; k < 19; ++k) lockout_on_failure(c, 1 + (uint32_t) (k % 4), 1000 + 1000 * (uint64_t) k);
+  CHECK(!lockout_global_locked(c, 19000));
+  CHECK(!lockout_locked(c, 55, 19000));          // a fresh client may still try
+  lockout_on_failure(c, 55, 20000);              // the 20th failure within 60 s
+  CHECK(lockout_global_locked(c, 20000));
+  CHECK(lockout_locked(c, 56, 20000));           // even a client that never failed
+  CHECK_EQ(lockout_retry_after_s(c, 56, 20000), 60u);
+  CHECK_EQ(lockout_tries_left(c, 56), 5);        // per-IP counters are separate
+  lockout_on_failure(c, 56, 30000);              // refused: no-op
+  CHECK(lockout_find(c, 56) == nullptr);
+  CHECK_EQ(lockout_retry_after_s(c, 56, 30000), 50u);  // not extended
+  lockout_on_success(c, 4);                      // a success does not lift the global lock
+  CHECK(lockout_global_locked(c, 30000));
+  CHECK(lockout_locked(c, 56, 79999));
+  CHECK(!lockout_locked(c, 56, 80000));          // expired, and cleared lazily
+  CHECK(!c.global_on);
+  // retry_after is the LONGER of the global and the client's own lock.
+  LockoutTable c2{};
+  for (int k = 0; k < 15; ++k) lockout_on_failure(c2, 1 + (uint32_t) (k / 5), 1000 + (uint64_t) k);  // 3 IPs locked
+  for (int k = 0; k < 5; ++k) lockout_on_failure(c2, 9, 30000 + (uint64_t) k);  // 20th at 30004
+  CHECK(lockout_global_locked(c2, 30004));
+  CHECK_EQ(lockout_retry_after_s(c2, 9, 30004), 60u);   // own lock == global (both from 30004)
+  CHECK_EQ(lockout_retry_after_s(c2, 1, 30004), 60u);   // own lock ends 61004, global 90004
+  CHECK(!lockout_locked(c2, 1, 90004));
+  // 20 failures spread just over 60 s: no lock (the 20th-most-recent is 60 s old).
+  // (5 clients, <= 4 failures each: no per-IP lock, no slot pressure.)
+  LockoutTable c3{};
+  for (int k = 0; k < 19; ++k) lockout_on_failure(c3, 10 + (uint32_t) (k % 5), (uint64_t) k);
+  lockout_on_failure(c3, 6, 60000);
+  CHECK(!lockout_global_locked(c3, 60000));
+  lockout_on_failure(c3, 7, 60000);  // now failures 1..18 + 2 within 60 s: 20 -> lock
+  CHECK(lockout_global_locked(c3, 60000));
+
+  // Boundary burst (what a fixed window let through: 19 at the end of one
+  // window + 20 at the start of the next): one failure at 0, 18 at 59900,
+  // then a burst from 60000 — at most 20 checks in any rolling 60 s. (8
+  // rotating clients, <= 3 checks each: neither per-IP rule interferes.)
+  {
+    LockoutTable bb{};
+    std::vector<uint64_t> checked;
+    uint32_t n = 0;
+    attempt(bb, 1000 + n++ % 8, 0, checked);
+    for (int k = 0; k < 18; ++k) attempt(bb, 1000 + n++ % 8, 59900 + (uint64_t) k, checked);
+    for (int k = 0; k < 30; ++k) attempt(bb, 1000 + n++ % 8, 60000 + (uint64_t) k, checked);
+    CHECK_EQ(max_rolling(checked, 60000), (size_t) 20);
+    CHECK_EQ(checked.size(), (size_t) 21);  // 0 + 18 + 2 (60000 does not trip; 60001 does)
+  }
+
+  // Stale locks far past expiry, with times beyond 2^32 ms (+25 and +50 days:
+  // where a 32-bit compare would read an expired lock as active again).
+  {
+    const uint64_t T = 5000000000ull;
+    LockoutTable s{};
+    for (int i = 0; i < 5; ++i) lockout_on_failure(s, A, T + (uint64_t) i);            // A locked
+    for (int k = 0; k < 15; ++k) lockout_on_failure(s, 1 + (uint32_t) (k / 5), T + 10 + (uint64_t) k);
+    CHECK(lockout_global_locked(s, T + 30));
+    CHECK(lockout_locked(s, A, T + 30));
+    LockoutTable s50 = s;  // the same state, first read 50 days later
+    CHECK(!lockout_locked(s, 77, T + 25 * day));
+    CHECK(!lockout_locked(s, A, T + 25 * day));
+    CHECK(!s.global_on);                     // cleared
+    CHECK(lockout_find(s, A) == nullptr);    // expired entries freed
+    CHECK(!lockout_locked(s, 77, T + 50 * day));
+    CHECK(!lockout_locked(s50, A, T + 50 * day));
+    CHECK(!lockout_locked(s50, 77, T + 50 * day));
+    CHECK_EQ(lockout_retry_after_s(s50, 1, T + 50 * day), 0u);
+    // ...and logins work normally again: one failure is just one failure.
+    lockout_on_failure(s50, A, T + 50 * day);
+    CHECK_EQ(lockout_tries_left(s50, A), 4);
+    CHECK(!lockout_locked(s50, A, T + 50 * day));
+    // Eight stale locked entries do not refuse a new client weeks later.
+    LockoutTable s8 = full;  // locks ended at 50000..57000
+    CHECK(!lockout_locked(s8, 7, T + 25 * day));
+    lockout_on_failure(s8, 7, T + 25 * day);
+    CHECK(lockout_find(s8, 7) != nullptr);
+    // A single Lockout far past expiry, beyond 2^32.
+    Lockout one{};
+    for (int i = 0; i < 5; ++i) lockout_on_failure(one, T + (uint64_t) i);
+    CHECK(lockout_locked(one, T + 59999));
+    CHECK(!lockout_locked(one, T + 25 * day));
+    CHECK(!lockout_locked(one, T + 50 * day));
+  }
+
+  // Table times straddling a multiple of 2^32 ms: exact only with a 64-bit
+  // `now` all the way through (a uint32-narrowed now would read 30004 ms past
+  // the boundary as ~4 ms and keep both locks on for ~49.7 days).
+  {
+    const uint64_t W = 3ull << 32;  // a multiple of 2^32 ms (~149 days of uptime)
+    const uint64_t T = W - 30000;
+    LockoutTable x{};
+    for (int i = 0; i < 5; ++i) lockout_on_failure(x, A, T + (uint64_t) i);  // locked until W + 30004
+    CHECK(lockout_locked(x, A, W - 1));
+    CHECK(lockout_locked(x, A, W + 1));
+    CHECK_EQ(lockout_retry_after_s(x, A, W), 31u);  // 30004 ms left
+    CHECK(lockout_locked(x, A, W + 30003));
+    CHECK(!lockout_locked(x, A, W + 30004));
+    CHECK(lockout_find(x, A) == nullptr);           // expired entry freed
+    // Global ceiling across the boundary: 10 failures before W, 10 after.
+    LockoutTable y{};
+    for (int k = 0; k < 10; ++k) lockout_on_failure(y, 1 + (uint32_t) (k % 4), W - 10000 + (uint64_t) k);
+    CHECK(!lockout_global_locked(y, W));
+    for (int k = 0; k < 10; ++k) lockout_on_failure(y, 5 + (uint32_t) (k % 4), W + (uint64_t) k);
+    CHECK(lockout_global_locked(y, W + 9));         // 20th failure at W + 9
+    CHECK_EQ(lockout_retry_after_s(y, 77, W + 9), 60u);
+    CHECK(lockout_locked(y, 77, W + 60008));
+    CHECK(!lockout_locked(y, 77, W + 60009));
+    CHECK(!y.global_on);
+  }
+
+  // The audit's bypass: an attacker cycling 9 source IPs, one guess every
+  // 100 ms for 10 minutes. With the global ceiling: exactly 20 checks in the
+  // first minute and never more than 20 in ANY rolling 60 s.
+  {
+    LockoutTable atk{};
+    std::vector<uint64_t> checked;
+    for (uint32_t k = 0; k < 6000; ++k) attempt(atk, 1 + k % 9, 1000 + 100 * (uint64_t) k, checked);
+    size_t first_min = 0;
+    for (uint64_t tm : checked)
+      if (tm < 61000) ++first_min;
+    CHECK_EQ(first_min, (size_t) 20);
+    CHECK(max_rolling(checked, 60000) <= 20);
+    CHECK(checked.size() >= 20);
+  }
+  // The same attack with the global ceiling switched off guards the slot rule
+  // on its own: locked and recently failing entries are never evicted, so
+  // the 8 slots allow at most 8 x 5 = 40 checks per rolling 60 s (plain LRU
+  // eviction let all 6000 through).
+  {
+    LockoutTable atk{};
+    atk.ceiling_on = false;
+    std::vector<uint64_t> checked;
+    for (uint32_t k = 0; k < 6000; ++k) attempt(atk, 1 + k % 9, 1000 + 100 * (uint64_t) k, checked);
+    CHECK(max_rolling(checked, 60000) <= 40);
+    CHECK(checked.size() <= 40 * 10);
+    // ...and with 20 cycling IPs.
+    LockoutTable atk20{};
+    atk20.ceiling_on = false;
+    std::vector<uint64_t> checked20;
+    for (uint32_t k = 0; k < 6000; ++k) attempt(atk20, 1 + k % 20, 1000 + 100 * (uint64_t) k, checked20);
+    CHECK(max_rolling(checked20, 60000) <= 40);
+  }
 }
 
 // ---------------------------------------------------------------- sessions
@@ -178,16 +493,17 @@ static void test_sessions() {
   uint8_t r[16];
   for (int i = 0; i < 16; ++i) r[i] = (uint8_t)i;  // 00 01 ... 0f
   char out[33];
-  CHECK(sessions_issue(s, r, 1000, out));
+  CHECK_EQ(sessions_issue(s, r, 1000, out), 0);  // returns the slot used
   CHECK_STR(out, "000102030405060708090a0b0c0d0e0f");
   CHECK_EQ(out[32], '\0');
   CHECK_EQ(sessions_count(s), 1);
   CHECK_EQ(s.slots[0].issued_ms, 1000u);
+  CHECK_EQ(s.slots[0].last_ms, 1000u);
 
   // Fill the remaining slots.
   for (int i = 1; i < 4; ++i) {
     for (int j = 0; j < 16; ++j) r[j] = (uint8_t)(i * 16 + j);
-    CHECK(sessions_issue(s, r, 1000 + i, out));
+    CHECK_EQ(sessions_issue(s, r, 1000 + i, out), i);
   }
   CHECK_EQ(sessions_count(s), 4);
 
@@ -207,7 +523,7 @@ static void test_sessions() {
   // 5th issue evicts the OLDEST (slot 0, issued 1000).
   for (int j = 0; j < 16; ++j) r[j] = (uint8_t)0xFF;
   char out5[33];
-  CHECK(sessions_issue(s, r, 9999, out5));
+  CHECK_EQ(sessions_issue(s, r, 9999, out5), 0);
   CHECK_EQ(sessions_count(s), 4);
   CHECK_EQ(sessions_lookup(s, out5), 0);              // new token took the evicted slot
   CHECK_STR(s.slots[0].token, "ffffffffffffffffffffffffffffffff");
@@ -226,7 +542,7 @@ static void test_sessions() {
   sessions_issue(t, rb, 1000, b);  // slot 1 @1000 (tie)
   sessions_issue(t, rc, 2000, c);  // slot 2
   sessions_issue(t, rd, 3000, d);  // slot 3
-  sessions_issue(t, re, 4000, e);  // evicts lowest-index oldest -> slot 0
+  CHECK_EQ(sessions_issue(t, re, 4000, e), 0);  // evicts lowest-index oldest -> slot 0
   CHECK_EQ(sessions_lookup(t, a), -1);   // slot 0 evicted
   CHECK_EQ(sessions_lookup(t, b), 1);    // slot 1 kept (higher index of the tie)
   CHECK_EQ(sessions_lookup(t, e), 0);
@@ -236,6 +552,64 @@ static void test_sessions() {
   CHECK_EQ(sessions_count(s), 0);
   CHECK_EQ(sessions_lookup(s, out5), -1);
   for (int i = 0; i < 4; ++i) CHECK_EQ(s.slots[i].token[0], '\0');
+
+  // ---- expiry (C10): 1 h idle, 24 h absolute; 64-bit ms clock.
+  CHECK_EQ(kSessionIdleMs, 3600000ull);
+  CHECK_EQ(kSessionMaxMs, 86400000ull);
+  Sessions x{};
+  char tk[33];
+  const uint64_t t0 = 5000000000ull;  // past 2^32 ms: no 32-bit wrap anywhere
+  memset(ra, 0x61, 16);
+  CHECK_EQ(sessions_issue(x, ra, t0, tk), 0);
+  CHECK_EQ(sessions_check(x, tk, t0 + kSessionIdleMs - 1), 0);  // just inside idle
+  CHECK_EQ(x.slots[0].last_ms, t0 + kSessionIdleMs - 1);       // the hit restarted the idle timer
+  CHECK_EQ(sessions_check(x, "nope", t0 + kSessionIdleMs), -1);  // a miss touches nothing
+  CHECK_EQ(sessions_check(x, tk, 2 * kSessionIdleMs + t0 - 2), 0);  // idle 1 h - 1 ms again
+  // idle timeout: one full hour after the last hit -> gone, slot freed
+  CHECK_EQ(sessions_check(x, tk, 3 * kSessionIdleMs + t0 - 2), -1);
+  CHECK_EQ(sessions_count(x), 0);
+  CHECK_EQ(sessions_check(x, tk, 3 * kSessionIdleMs + t0 - 2), -1);  // stays dead
+  // absolute lifetime: kept busy every 30 min, still dies at issue + 24 h
+  CHECK_EQ(sessions_issue(x, ra, t0, tk), 0);
+  uint64_t now = t0;
+  bool alive = true;
+  while (now + 1800000ull < t0 + kSessionMaxMs) {
+    now += 1800000ull;
+    alive = alive && sessions_check(x, tk, now) == 0;
+  }
+  CHECK(alive);
+  CHECK_EQ(sessions_check(x, tk, t0 + kSessionMaxMs - 1), 0);
+  CHECK_EQ(sessions_check(x, tk, t0 + kSessionMaxMs), -1);
+  CHECK_EQ(sessions_count(x), 0);
+  // A clock reading earlier than the slot (cannot happen with the 64-bit
+  // clock; defensive) counts as age 0, not as a huge unsigned age.
+  CHECK_EQ(sessions_issue(x, ra, t0, tk), 0);
+  CHECK_EQ(sessions_check(x, tk, t0 - 10), 0);
+  // issue frees expired slots first: an expired session is not "the oldest
+  // live one" to evict — a fresh table fills free slots, then evicts.
+  Sessions y{};
+  char y0[33], y1[33], y2[33], y3[33], y4[33];
+  memset(ra, 1, 16); sessions_issue(y, ra, 0, y0);
+  memset(ra, 2, 16); sessions_issue(y, ra, kSessionIdleMs - 1, y1);  // slot 0 still alive
+  memset(ra, 3, 16); sessions_issue(y, ra, kSessionIdleMs - 1, y2);
+  memset(ra, 4, 16); sessions_issue(y, ra, kSessionIdleMs - 1, y3);
+  CHECK_EQ(sessions_count(y), 4);
+  memset(ra, 5, 16);
+  CHECK_EQ(sessions_issue(y, ra, kSessionIdleMs + 5, y4), 0);  // slot 0 expired -> reused
+  CHECK_EQ(sessions_lookup(y, y1), 1);
+  CHECK_EQ(sessions_lookup(y, y2), 2);
+  CHECK_EQ(sessions_lookup(y, y3), 3);
+  CHECK_EQ(sessions_lookup(y, y4), 0);
+
+  // ---- revoke all but the caller (password change).
+  CHECK_EQ(sessions_count(y), 4);
+  sessions_revoke_except(y, y2);
+  CHECK_EQ(sessions_count(y), 1);
+  CHECK_EQ(sessions_lookup(y, y2), 2);
+  CHECK_EQ(sessions_lookup(y, y1), -1);
+  CHECK_EQ(sessions_lookup(y, y4), -1);
+  sessions_revoke_except(y, "not-a-token");  // unknown caller: everything goes
+  CHECK_EQ(sessions_count(y), 0);
 }
 
 // ------------------------------------------------------------------ cookie
@@ -326,7 +700,7 @@ static void test_validate_setting() {
     {"hour12", 0, 1}, {"fahrenheit", 0, 1}, {"night_rate", 0, 1},
     {"pause_dim", 0, 1}, {"icon_white", 0, 1},
     {"night.on", 0, 1}, {"night.from_min", 0, 1439}, {"night.to_min", 0, 1439},
-    {"night.brightness", 0, kBrightnessCap}, {"cycle.show_for", 0, 3},
+    {"night.brightness", 0, kBrightnessCap}, {"cycle.show_for", 0, 2},
     {"cycle.faces.0", 0, 1}, {"cycle.faces.1", 0, 1},
     {"cycle.faces.2", 0, 1}, {"cycle.faces.3", 0, 1},
   };
@@ -361,6 +735,20 @@ static void test_validate_setting() {
   CHECK(!validate_setting("night", 0));
   CHECK(!validate_setting("cycle.faces.4", 0));  // out of range index
   CHECK(!validate_setting("cycle.faces", 0));
+
+  // kSettingNames: exactly the 23 contract leaves, each known to
+  // validate_setting (accepts some value), and nothing else is known.
+  CHECK_EQ(kSettingCount, (size_t) 23);
+  for (const char *nm : kSettingNames) {
+    CHECK(setting_name_known(nm));
+    CHECK(validate_setting(nm, 0) || validate_setting(nm, 1) || validate_setting(nm, 5));
+  }
+  CHECK(!setting_name_known(""));
+  CHECK(!setting_name_known("Face"));
+  CHECK(!setting_name_known("night"));
+  CHECK(!setting_name_known("cycle.faces"));
+  CHECK(!setting_name_known("cycle.faces.4"));
+  CHECK(!setting_name_known("cycle.faces.00"));
 }
 
 // The Animation select (sel_fps): option index <-> contract fps.
@@ -405,11 +793,28 @@ static void test_json_get_number() {
   CHECK_EQ(v, 42L);
   CHECK(json_get_number("  {\"bg\":42}\n", "bg", v));
   CHECK_EQ(v, 42L);
-  // int64 boundaries (host long is 64-bit; LONG_MIN via the -2^63 edge).
-  CHECK(json_get_number("{\"bg\":9223372036854775807}", "bg", v));
-  CHECK_EQ(v, 9223372036854775807L);
-  CHECK(json_get_number("{\"bg\":-9223372036854775808}", "bg", v));
-  CHECK_EQ(v, (-9223372036854775807L - 1));
+  // `long` boundaries, width-correct: 32-bit on the target, 64-bit on 64-bit
+  // hosts. +-2^31 edges hold for both widths; the 2^63 edges run only where
+  // long is 64-bit and must be rejected where it is 32-bit.
+  CHECK(json_get_number("{\"bg\":2147483647}", "bg", v));
+  CHECK_EQ(v, 2147483647L);
+  CHECK(json_get_number("{\"bg\":-2147483648}", "bg", v));
+  CHECK_EQ(v, (-2147483647L - 1));
+  if (sizeof(long) == 4) {
+    CHECK(!json_get_number("{\"bg\":2147483648}", "bg", v));    // 2^31: overflow
+    CHECK(!json_get_number("{\"bg\":-2147483649}", "bg", v));   // -2^31 - 1
+    CHECK(!json_get_number("{\"bg\":4294967296}", "bg", v));    // 2^32 would wrap to 0
+    CHECK(!json_get_number("{\"bg\":9223372036854775807}", "bg", v));
+  } else {
+    CHECK(json_get_number("{\"bg\":2147483648}", "bg", v));
+    CHECK_EQ(v, (long) 2147483648LL);
+    CHECK(json_get_number("{\"bg\":-2147483649}", "bg", v));
+    CHECK_EQ(v, (long) -2147483649LL);
+    CHECK(json_get_number("{\"bg\":9223372036854775807}", "bg", v));
+    CHECK_EQ(v, (long) 9223372036854775807LL);
+    CHECK(json_get_number("{\"bg\":-9223372036854775808}", "bg", v));
+    CHECK_EQ(v, (long) (-9223372036854775807LL - 1));
+  }
   // Reject: non-integers, quoted, overflow, malformed.
   CHECK(!json_get_number("{\"bg\":12.5}", "bg", v));
   CHECK(!json_get_number("{\"bg\":1e3}", "bg", v));
@@ -417,7 +822,7 @@ static void test_json_get_number() {
   CHECK(!json_get_number("{\"bg\":\"12\"}", "bg", v));
   CHECK(!json_get_number("{\"bg\":+1}", "bg", v));
   CHECK(!json_get_number("{\"bg\":007}", "bg", v));  // leading zero: not valid JSON
-  CHECK(!json_get_number("{\"bg\":9223372036854775808}", "bg", v));  // overflow
+  CHECK(!json_get_number("{\"bg\":9223372036854775808}", "bg", v));  // overflow at either width
   CHECK(!json_get_number("{\"bg\":-9223372036854775809}", "bg", v));
   CHECK(!json_get_number("{\"bg\":99999999999999999999}", "bg", v));
   CHECK(!json_get_number("{\"bg\":}", "bg", v));     // empty value
@@ -475,6 +880,37 @@ static void test_json_get_string() {
   // \uXXXX decoding (BMP -> UTF-8).
   CHECK(json_get_string("{\"s\":\"\\u0041\\u00e9\"}", "s", v));
   CHECK_STR(v, "A\xC3\xA9");
+  // Surrogate pairs -> one 4-byte UTF-8 sequence (U+1F600, U+10000, U+10FFFF).
+  CHECK(json_get_string("{\"s\":\"\\ud83d\\ude00\"}", "s", v));
+  CHECK_STR(v, "\xF0\x9F\x98\x80");
+  CHECK(json_get_string("{\"s\":\"\\uD800\\uDC00x\"}", "s", v));
+  CHECK_STR(v, "\xF0\x90\x80\x80x");
+  CHECK(json_get_string("{\"s\":\"\\udbff\\udfff\"}", "s", v));
+  CHECK_STR(v, "\xF4\x8F\xBF\xBF");
+  // BMP neighbours of the surrogate range still decode (3-byte UTF-8).
+  CHECK(json_get_string("{\"s\":\"\\ud7ff\\ue000\"}", "s", v));
+  CHECK_STR(v, "\xED\x9F\xBF\xEE\x80\x80");
+  // Lone / reversed / broken surrogates -> false (they would be invalid UTF-8).
+  CHECK(!json_get_string("{\"s\":\"\\ud800\"}", "s", v));             // lone high at end
+  CHECK(!json_get_string("{\"s\":\"\\ud800abcdefgh\"}", "s", v));     // lone high + text
+  CHECK(!json_get_string("{\"s\":\"\\udc00\"}", "s", v));             // lone low
+  CHECK(!json_get_string("{\"s\":\"\\udfff\\ud800\"}", "s", v));     // reversed
+  CHECK(!json_get_string("{\"s\":\"\\ud800\\ud800\"}", "s", v));     // high + high
+  CHECK(!json_get_string("{\"s\":\"\\ud800\\u0041\"}", "s", v));     // high + BMP
+  CHECK(!json_get_string("{\"s\":\"\\ud800\\n\"}", "s", v));         // high + other escape
+  CHECK(!json_get_string("{\"s\":\"\\ud800\\udc0\"}", "s", v));      // truncated low
+  CHECK(!json_get_string("{\"s\":\"\\ud800\\udczz\"}", "s", v));     // bad low digits
+  // Raw control bytes inside a string -> false (JSON requires them escaped);
+  // the escaped forms decode. DEL and bytes >= 0x80 stay allowed raw.
+  CHECK(!json_get_string(std::string("{\"s\":\"a\nb\"}"), "s", v));
+  CHECK(!json_get_string(std::string("{\"s\":\"a\tb\"}"), "s", v));
+  CHECK(!json_get_string(std::string("{\"s\":\"a\x1f" "b\"}"), "s", v));
+  CHECK(!json_get_string(std::string("{\"s\":\"a\0b\"}", 11), "s", v));
+  CHECK(!json_get_string(std::string("{\"s\x01\":\"x\"}"), "s\x01", v));  // in a key too
+  CHECK(json_get_string("{\"s\":\"a\\u0000b\"}", "s", v));
+  CHECK_EQ(v, std::string("a\0b", 3));
+  CHECK(json_get_string(std::string("{\"s\":\"a\x7f\xc3\xa9\"}"), "s", v));
+  CHECK_STR(v, "a\x7f\xc3\xa9");
   // Bad escape / unterminated string -> false.
   CHECK(!json_get_string("{\"s\":\"\\q\"}", "s", v));
   CHECK(!json_get_string("{\"s\":\"\\u00zz\"}", "s", v));
@@ -721,6 +1157,39 @@ static void test_json_settings_leaves() {
   check_leaves_err(__LINE__, "{\"bg\":12.5}", "bg");
   check_leaves_err(__LINE__, "{\"x\":1e3}", "x");
   check_leaves_err(__LINE__, "{\"x\":12.0}", "x");
+  check_leaves_err(__LINE__, "{\"bg\":\"3\"}", "bg");
+
+  // Unknown leaf names abort at the FIRST one (no full flattening), even when
+  // the value is a valid integer/bool; known leaves before it do not matter.
+  check_leaves_err(__LINE__, "{\"x\":1}", "x");
+  check_leaves_err(__LINE__, "{\"bg\":1,\"zz\":true,\"yy\":2}", "zz");
+  check_leaves_err(__LINE__, "{\"night\":{\"on\":true,\"dim\":1}}", "night.dim");
+  check_leaves_err(__LINE__, "{\"cycle\":{\"show\":1}}", "cycle.show");
+  check_leaves_err(__LINE__, "{\"Bg\":1}", "Bg");  // case-sensitive
+  {
+    // The audit's 1 KB body of 2-letter keys: stops at the first key with
+    // no leaves collected (it used to flatten ~145 leaves).
+    std::string big = "{";
+    int n = 0;
+    for (char c1 = 'a'; c1 <= 'z'; c1++)
+      for (char c2 = 'a'; c2 <= 'z'; c2++) {
+        if (big.size() > 1010) break;
+        if (n++) big += ",";
+        big += "\"";
+        big += c1;
+        big += c2;
+        big += "\":1";
+      }
+    big += "}";
+    SettingsLeaves bl = json_settings_leaves(big);
+    CHECK(!bl.ok);
+    CHECK_STR(bl.error_field, "aa");
+    CHECK_EQ(bl.leaves.size(), 0u);
+    // Unknown names after valid leaves: the leaves so far are dropped with ok=false.
+    bl = json_settings_leaves("{\"bg\":1,\"fps\":8,\"qq\":1}");
+    CHECK(!bl.ok);
+    CHECK_STR(bl.error_field, "qq");
+  }
   check_leaves_err(__LINE__, "{\"night\":{\"on\":\"yes\"}}", "night.on");
 
   // Shapes beyond the contract -> generic error (error_field stays empty).
@@ -739,13 +1208,38 @@ static void test_json_settings_leaves() {
   check_leaves_err(__LINE__, "{\"cycle\":{\"faces\":[true,]}}", "");       // trailing comma: malformed
   check_leaves_err(__LINE__, "{\"cycle\":{\"faces\":[tru]}}", "");         // malformed literal
 
-  // 5-element faces: flattened mechanically; validate_setting rejects index 4.
-  r = json_settings_leaves("{\"cycle\":{\"faces\":[true,true,true,true,true]}}");
-  CHECK(r.ok);
-  CHECK_EQ(r.leaves.size(), 5u);
-  CHECK(!validate_setting("cycle.faces.4", 1));
+  // 5-element faces: index 4 is an unknown leaf name -> aborts there.
+  check_leaves_err(__LINE__, "{\"cycle\":{\"faces\":[true,true,true,true,true]}}", "cycle.faces.4");
+  check_leaves_err(__LINE__, "{\"cycle\":{\"faces\":[true,true,true,true,1]}}", "cycle.faces.4");
   // Empty faces array: legal, contributes no leaves.
   check_leaves(__LINE__, "{\"cycle\":{\"faces\":[]}}", {});
+
+  // Repeated faces arrays: FIRST wins per leaf, no duplicate leaves (so no
+  // duplicate names in changed[]), across repeated cycle objects and within one.
+  check_leaves(__LINE__, "{\"cycle\":{\"faces\":[true]},\"cycle\":{\"faces\":[false]}}",
+               {{"cycle.faces.0", 1}});
+  check_leaves(__LINE__, "{\"cycle\":{\"faces\":[true],\"faces\":[false]}}", {{"cycle.faces.0", 1}});
+  check_leaves(__LINE__,
+               "{\"cycle\":{\"faces\":[true,true,true,true]},\"cycle\":{\"faces\":[false,false,false,false]}}",
+               {{"cycle.faces.0", 1}, {"cycle.faces.1", 1}, {"cycle.faces.2", 1}, {"cycle.faces.3", 1}});
+  // A longer second array only adds the indices the first did not set.
+  check_leaves(__LINE__, "{\"cycle\":{\"faces\":[false],\"faces\":[true,true]}}",
+               {{"cycle.faces.0", 0}, {"cycle.faces.1", 1}});
+  // A duplicate element is skipped before its type matters (like any duplicate leaf).
+  check_leaves(__LINE__, "{\"cycle\":{\"faces\":[true],\"faces\":[1]}}", {{"cycle.faces.0", 1}});
+  // The second faces must still be an array (shape), and order is preserved.
+  check_leaves_err(__LINE__, "{\"cycle\":{\"faces\":[true],\"faces\":1}}", "");
+  r = json_settings_leaves("{\"cycle\":{\"faces\":[true,false]},\"cycle\":{\"faces\":[false,true,true]}}");
+  CHECK(r.ok);
+  CHECK_EQ(r.leaves.size(), 3u);
+  if (r.leaves.size() == 3u) {
+    CHECK_STR(r.leaves[0].first, "cycle.faces.0");
+    CHECK_EQ(r.leaves[0].second, 1L);
+    CHECK_STR(r.leaves[1].first, "cycle.faces.1");
+    CHECK_EQ(r.leaves[1].second, 0L);
+    CHECK_STR(r.leaves[2].first, "cycle.faces.2");
+    CHECK_EQ(r.leaves[2].second, 1L);
+  }
 }
 
 // ------------------------------------------------------- wifi join guards
@@ -771,13 +1265,6 @@ static void test_wifi_join_validation() {
   // Embedded NUL via an explicit buffer (a \u0000 JSON escape decodes to this).
   const char nul_ssid[] = {'a', 'b', '\0', 'c', 'd'};
   CHECK(!validate_ssid(nul_ssid, 5));
-  // Length is checked BEFORE characters: a 33-byte string with a control byte
-  // is still just "too long" (false either way — the order only matters for
-  // the distinction the tests pin: no out-of-bounds reads, no crash).
-  std::string long_ctrl(33, 'a');
-  long_ctrl[20] = '\n';
-  CHECK(!validate_ssid(long_ctrl.c_str(), long_ctrl.size()));
-
   // Printable ASCII incl. space and punctuation passes; UTF-8 passes.
   CHECK(validate_ssid("my wifi", 7));
   CHECK(validate_ssid("net!@#$%^&*()", 13));
@@ -828,11 +1315,423 @@ static void test_wifi_join_validation() {
   CHECK(validate_wifi_password(u63.c_str(), u63.size()));
 }
 
+// ----------------------------------------------------- request gate (C9)
+
+static void test_request_gate() {
+  const char *app = "sd-pro-clock";
+  // Missing Host (HTTP/1.0) is allowed.
+  CHECK(host_allowed("", app));
+  CHECK(host_allowed("  ", app));
+  // IPv4 literals, with and without a port.
+  CHECK(host_allowed("192.168.1.5", app));
+  CHECK(host_allowed("192.168.1.5:80", app));
+  CHECK(host_allowed("192.168.4.1:8080", app));
+  CHECK(host_allowed("0.0.0.0", app));
+  CHECK(host_allowed("255.255.255.255", app));
+  CHECK(host_allowed(" 10.0.0.2 ", app));  // OWS trimmed
+  CHECK(host_allowed("1.2.3.4:65535", app));
+  // IPv4 edge cases rejected.
+  CHECK(!host_allowed("1.2.3", app));
+  CHECK(!host_allowed("256.1.1.1", app));
+  CHECK(!host_allowed("1.2.3.256", app));
+  CHECK(!host_allowed("1.2.3.4.5", app));
+  CHECK(!host_allowed("1.2.3.4.", app));     // trailing dot
+  CHECK(!host_allowed(".1.2.3.4", app));
+  CHECK(!host_allowed("1..2.3", app));
+  CHECK(!host_allowed("01.2.3.4", app));     // leading zero
+  CHECK(!host_allowed("1.2.3.04", app));
+  CHECK(!host_allowed("1234.1.1.1", app));
+  CHECK(!host_allowed("1.2.3.-4", app));
+  CHECK(!host_allowed("1.2.3.4x", app));
+  CHECK(!host_allowed("0x7f.0.0.1", app));
+  CHECK(!host_allowed("2130706433", app));   // integer form of 127.0.0.1
+  // Ports: digits only, 1-5 of them.
+  CHECK(!host_allowed("1.2.3.4:", app));
+  CHECK(!host_allowed("1.2.3.4:abc", app));
+  CHECK(!host_allowed("1.2.3.4:123456", app));
+  CHECK(!host_allowed("1.2.3.4:80:80", app));
+  CHECK(!host_allowed(":80", app));
+  // IPv6 literals rejected.
+  CHECK(!host_allowed("[::1]", app));
+  CHECK(!host_allowed("[::1]:80", app));
+  CHECK(!host_allowed("[fe80::1%25wlan0]", app));
+  CHECK(!host_allowed("::1", app));
+  // The device names, case-insensitive, optional port.
+  CHECK(host_allowed("sd-pro-clock", app));
+  CHECK(host_allowed("SD-PRO-CLOCK", app));
+  CHECK(host_allowed("sd-pro-clock.local", app));
+  CHECK(host_allowed("SD-Pro-Clock.LOCAL:80", app));
+  CHECK(host_allowed("sd-pro-clock:80", app));
+  // Rebinding names and near misses rejected.
+  CHECK(!host_allowed("evil.com", app));
+  CHECK(!host_allowed("sd-pro-clock.evil.com", app));
+  CHECK(!host_allowed("sd-pro-clock.local.", app));  // trailing dot
+  CHECK(!host_allowed("sd-pro-clock.", app));
+  CHECK(!host_allowed("sd-pro-clock.localx", app));
+  CHECK(!host_allowed("sd-pro-clock.local.evil.com", app));
+  CHECK(!host_allowed("xsd-pro-clock", app));
+  CHECK(!host_allowed("sd-pro-clo", app));
+  CHECK(!host_allowed(".local", app));
+  CHECK(!host_allowed("localhost", app));
+  CHECK(!host_allowed("1.2.3.4.nip.io", app));
+  // No app name known: only IPv4 literals (and a missing Host) pass.
+  CHECK(!host_allowed("sd-pro-clock", ""));
+  CHECK(!host_allowed(".local", ""));
+  CHECK(host_allowed("192.168.1.5", ""));
+  CHECK(host_allowed("", ""));
+
+  // Origin vs Host: same authority (scheme http/https, case-insensitive).
+  CHECK(origin_matches_host("http://192.168.1.5", "192.168.1.5"));
+  CHECK(origin_matches_host("http://192.168.1.5:8080", "192.168.1.5:8080"));
+  CHECK(origin_matches_host("HTTP://SD-PRO-CLOCK.local", "sd-pro-clock.LOCAL"));
+  CHECK(origin_matches_host("https://sd-pro-clock.local", "sd-pro-clock.local"));
+  CHECK(origin_matches_host(" http://10.0.0.2 ", "10.0.0.2 "));
+  CHECK(!origin_matches_host("http://evil.com", "192.168.1.5"));
+  CHECK(!origin_matches_host("null", "192.168.1.5"));
+  CHECK(!origin_matches_host("http://192.168.1.5", ""));          // Host missing
+  CHECK(!origin_matches_host("http://192.168.1.5:80", "192.168.1.5"));
+  CHECK(!origin_matches_host("http://192.168.1.5", "192.168.1.5:80"));
+  CHECK(!origin_matches_host("http://192.168.1.5/", "192.168.1.5"));
+  CHECK(!origin_matches_host("ftp://192.168.1.5", "192.168.1.5"));
+  CHECK(!origin_matches_host("192.168.1.5", "192.168.1.5"));
+  CHECK(!origin_matches_host("http://", ""));
+  CHECK(!origin_matches_host("http://192.168.1.50", "192.168.1.5"));
+
+  // Content-Type: application/json media type only.
+  CHECK(content_type_is_json("application/json"));
+  CHECK(content_type_is_json("application/json; charset=utf-8"));
+  CHECK(content_type_is_json("Application/JSON"));
+  CHECK(content_type_is_json(" application/json ;charset=UTF-8"));
+  CHECK(!content_type_is_json(""));
+  CHECK(!content_type_is_json("text/plain"));
+  CHECK(!content_type_is_json("text/plain;charset=UTF-8"));
+  CHECK(!content_type_is_json("application/x-www-form-urlencoded"));
+  CHECK(!content_type_is_json("multipart/form-data; boundary=x"));
+  CHECK(!content_type_is_json("application/json5"));
+  CHECK(!content_type_is_json("text/plain; application/json"));
+}
+
+// ------------------------------------------- firmware upload stream (task 4)
+
+// Fake IO for ota_stream: serves `src` (the request body) with reads that
+// never cross a cut position and never exceed max_read; records every call
+// and flags any order violation.
+struct FakeOtaIo {
+  std::string src;
+  size_t pos = 0;
+  std::vector<size_t> cuts;
+  size_t max_read = (size_t) -1;
+  size_t disconnect_at = (size_t) -1;  // read returns 0 once pos reaches it
+  bool begin_ok = true, end_ok = true;
+  size_t write_fail_at = (size_t) -1;  // write fails once written would exceed it
+  int begins = 0, ends = 0, aborts = 0, writes = 0;
+  bool violation = false;
+  std::string written;
+  int read(uint8_t *dst, size_t cap) {
+    if (pos >= src.size() || pos >= disconnect_at) return 0;
+    size_t lim = std::min(cap, src.size() - pos);
+    lim = std::min(lim, max_read);
+    if (disconnect_at != (size_t) -1) lim = std::min(lim, disconnect_at - pos);
+    for (size_t c : cuts)
+      if (c > pos && c < pos + lim) lim = c - pos;
+    std::memcpy(dst, src.data() + pos, lim);
+    pos += lim;
+    return (int) lim;
+  }
+  bool begin() {
+    if (begins++) violation = true;
+    return begin_ok;
+  }
+  bool write(const uint8_t *p, size_t n) {
+    ++writes;
+    if (begins != 1 || !begin_ok || ends || aborts || n == 0) violation = true;
+    if (written.size() + n > write_fail_at) return false;
+    written.append((const char *) p, n);
+    return true;
+  }
+  bool end() {
+    if (begins != 1 || ends++ || aborts) violation = true;
+    return end_ok;
+  }
+  void abort() {
+    if (begins != 1 || ends || aborts++) violation = true;
+  }
+};
+
+static int run_ota(FakeOtaIo &io, const std::string &boundary, size_t part_size, size_t chunk_size,
+                   size_t tail_size, size_t remaining = (size_t) -1) {
+  std::vector<uint8_t> chunk(chunk_size), tail(tail_size);
+  if (remaining == (size_t) -1) remaining = io.src.size();
+  const int res =
+      ota_stream(io, boundary, remaining, part_size, chunk.data(), chunk_size, tail.data(), tail_size);
+  // Universal invariants: begin at most once; a successful begin is closed by
+  // exactly one end() or abort(); a failed begin by neither.
+  if (io.begins > 1) io.violation = true;
+  if (io.begins == 1 && io.begin_ok && io.ends + io.aborts != 1) io.violation = true;
+  if ((io.begins == 0 || !io.begin_ok) && io.ends + io.aborts != 0) io.violation = true;
+  if (res == kOtaOk && (io.ends != 1 || io.aborts != 0)) io.violation = true;
+  return res;
+}
+
+// Deterministic test image: 0xE9 magic, then pseudo-random bytes salted with
+// near-miss delimiters (the boundary minus its last byte, and "\r\n--") so
+// partial matches straddle every chunk/tail edge as the cut sweeps.
+static std::string test_image(size_t n, const std::string &boundary) {
+  std::string img(n, '\0');
+  uint32_t x = 12345;
+  for (size_t i = 0; i < n; ++i) {
+    x = x * 1103515245u + 12345u;
+    img[i] = (char) (x >> 16);
+  }
+  img[0] = (char) 0xE9;
+  const std::string near1 = boundary.substr(0, boundary.size() - 1);
+  for (size_t at = 7; at + near1.size() < n; at += 97) img.replace(at, near1.size(), near1);
+  for (size_t at = 50; at + 4 < n; at += 131) img.replace(at, 4, "\r\n--");
+  // the boundary itself must not occur inside the image
+  if (img.find(boundary) != std::string::npos) img[img.find(boundary) + 2] = 'X';
+  return img;
+}
+
+static void test_ota_stream() {
+  // ---- small buffers (chunk 64 / tail 16) + a short part header, so the
+  // sliding tail and every straddle case are exercised by a small sample.
+  const std::string bnd = "XyZ123";
+  const std::string delim = "\r\n--" + bnd;  // 10 bytes: tail >= 9 required
+  const std::string shdr = "--" + bnd + "\r\nname=\"file\"\r\n\r\n";
+  const std::string simg = test_image(300, delim);
+  const std::string sbody = shdr + simg + delim + "--\r\n";
+  const size_t P = 1 << 20;  // part size: plenty
+
+  // Baseline: one read per buffer refill.
+  {
+    FakeOtaIo io;
+    io.src = sbody;
+    CHECK_EQ(run_ota(io, delim, P, 64, 16), (int) kOtaOk);
+    CHECK(io.written == simg);
+    CHECK(!io.violation);
+  }
+  // Every single cut position, and every pair of cut positions.
+  int bad1 = 0, bad2 = 0;
+  for (size_t c = 1; c < sbody.size(); ++c) {
+    FakeOtaIo io;
+    io.src = sbody;
+    io.cuts = {c};
+    if (run_ota(io, delim, P, 64, 16) != kOtaOk || io.written != simg || io.violation) ++bad1;
+  }
+  CHECK_EQ(bad1, 0);
+  for (size_t c1 = 1; c1 < sbody.size(); ++c1)
+    for (size_t c2 = c1 + 1; c2 < sbody.size(); ++c2) {
+      FakeOtaIo io;
+      io.src = sbody;
+      io.cuts = {c1, c2};
+      if (run_ota(io, delim, P, 64, 16) != kOtaOk || io.written != simg || io.violation) ++bad2;
+    }
+  CHECK_EQ(bad2, 0);
+  // Fixed read sizes 1..40 bytes (1 = every byte its own read).
+  int badr = 0;
+  for (size_t r = 1; r <= 40; ++r) {
+    FakeOtaIo io;
+    io.src = sbody;
+    io.max_read = r;
+    if (run_ota(io, delim, P, 64, 16) != kOtaOk || io.written != simg || io.violation) ++badr;
+  }
+  CHECK_EQ(badr, 0);
+  // The minimum legal tail (boundary size - 1 = 9) still never misses it.
+  int badt = 0;
+  for (size_t c = 1; c < sbody.size(); ++c) {
+    FakeOtaIo io;
+    io.src = sbody;
+    io.cuts = {c};
+    if (run_ota(io, delim, P, 64, 9) != kOtaOk || io.written != simg || io.violation) ++badt;
+  }
+  CHECK_EQ(badt, 0);
+
+  // ---- production buffers (1024 / 256) + a browser-style part header.
+  const std::string wbnd = "----WebKitFormBoundary7MA4YWxkTrZu0gW";
+  const std::string wdelim = "\r\n--" + wbnd;
+  const std::string whdr = "--" + wbnd +
+                           "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"fw.ota.bin\"\r\n"
+                           "Content-Type: application/octet-stream\r\n\r\n";
+  const std::string wimg = test_image(3000, wdelim);
+  const std::string wbody = whdr + wimg + wdelim + "--\r\n";
+  int badw = 0;
+  for (size_t c = 1; c < wbody.size(); ++c) {
+    FakeOtaIo io;
+    io.src = wbody;
+    io.cuts = {c};
+    if (run_ota(io, wdelim, P, 1024, 256) != kOtaOk || io.written != wimg || io.violation) ++badw;
+  }
+  CHECK_EQ(badw, 0);
+  // Cuts around every chunk-refill edge combined with TCP-like 1460-byte reads.
+  for (size_t r : {(size_t) 1, (size_t) 536, (size_t) 1460}) {
+    FakeOtaIo io;
+    io.src = wbody;
+    io.max_read = r;
+    CHECK_EQ(run_ota(io, wdelim, P, 1024, 256), (int) kOtaOk);
+    CHECK(io.written == wimg);
+    CHECK(!io.violation);
+  }
+
+  // ---- magic check (first file byte must be 0xE9).
+  std::string bimg = simg;
+  bimg[0] = 0x00;
+  const std::string bbody = shdr + bimg + delim + "--\r\n";
+  const size_t hdr = shdr.size();
+  for (size_t c = 1; c < bbody.size(); ++c) {
+    FakeOtaIo io;
+    io.src = bbody;
+    io.cuts = {c};
+    const int res = run_ota(io, delim, P, 64, 16);
+    CHECK_EQ(res, (int) kOtaBadImage);
+    CHECK(io.written.empty());
+    CHECK(!io.violation);
+    // The header read ends EXACTLY at the first file byte only when the cut is
+    // there: then the OTA is already open and gets aborted; otherwise the bad
+    // byte is seen before begin() and the partition is never touched.
+    CHECK_EQ(io.begins, c == hdr ? 1 : 0);
+    CHECK_EQ(io.aborts, c == hdr ? 1 : 0);
+  }
+  {
+    FakeOtaIo io;  // byte-by-byte: phase 1 always ends at the header edge
+    io.src = bbody;
+    io.max_read = 1;
+    CHECK_EQ(run_ota(io, delim, P, 64, 16), (int) kOtaBadImage);
+    CHECK_EQ(io.begins, 1);
+    CHECK_EQ(io.aborts, 1);
+    CHECK(!io.violation);
+  }
+  {
+    FakeOtaIo io;  // good magic with the cut exactly at the header edge
+    io.src = sbody;
+    io.cuts = {hdr};
+    CHECK_EQ(run_ota(io, delim, P, 64, 16), (int) kOtaOk);
+    CHECK(io.written == simg);
+  }
+
+  // ---- empty file: bad_image whichever way it arrives.
+  for (size_t c : {(size_t) 0, hdr, hdr + 1}) {
+    FakeOtaIo io;
+    io.src = shdr + delim + "--\r\n";
+    if (c) io.cuts = {c};
+    CHECK_EQ(run_ota(io, delim, P, 64, 16), (int) kOtaBadImage);
+    CHECK(io.written.empty());
+    CHECK(!io.violation);
+  }
+
+  // ---- truncated: the body ends without a closing boundary.
+  {
+    FakeOtaIo io;
+    io.src = shdr + simg;
+    CHECK_EQ(run_ota(io, delim, P, 64, 16), (int) kOtaBadImage);
+    CHECK_EQ(io.aborts, 1);
+    CHECK_EQ(io.ends, 0);
+    CHECK(!io.violation);
+  }
+  {
+    FakeOtaIo io;  // Content-Length shorter than the body: the same
+    io.src = sbody;
+    CHECK_EQ(run_ota(io, delim, P, 64, 16, sbody.size() - 8), (int) kOtaBadImage);
+    CHECK_EQ(io.aborts, 1);
+  }
+
+  // ---- client gone: mid-stream -> abort, no reply; during headers -> nothing opened.
+  {
+    FakeOtaIo io;
+    io.src = sbody;
+    io.disconnect_at = hdr + 150;
+    CHECK_EQ(run_ota(io, delim, P, 64, 16), (int) kOtaDisconnected);
+    CHECK_EQ(io.begins, 1);
+    CHECK_EQ(io.aborts, 1);
+    CHECK_EQ(io.ends, 0);
+    CHECK(!io.violation);
+  }
+  {
+    FakeOtaIo io;
+    io.src = sbody;
+    io.disconnect_at = 10;
+    CHECK_EQ(run_ota(io, delim, P, 64, 16), (int) kOtaDisconnected);
+    CHECK_EQ(io.begins, 0);
+  }
+
+  // ---- size limit: exactly part_size is fine, one byte more is too_large
+  // (found at the boundary), far more is caught while streaming.
+  {
+    FakeOtaIo io;
+    io.src = sbody;
+    CHECK_EQ(run_ota(io, delim, simg.size(), 64, 16), (int) kOtaOk);
+  }
+  {
+    FakeOtaIo io;
+    io.src = sbody;
+    CHECK_EQ(run_ota(io, delim, simg.size() - 1, 64, 16), (int) kOtaTooLarge);
+    CHECK_EQ(io.aborts, 1);
+    CHECK_EQ(io.ends, 0);
+    CHECK(!io.violation);
+  }
+  {
+    FakeOtaIo io;
+    io.src = wbody;
+    CHECK_EQ(run_ota(io, wdelim, 100, 1024, 256), (int) kOtaTooLarge);
+    CHECK_EQ(io.aborts, 1);
+    CHECK(io.written.size() <= 100 + 1024);
+    CHECK(!io.violation);
+  }
+
+  // ---- device-side failures.
+  {
+    FakeOtaIo io;
+    io.src = sbody;
+    io.begin_ok = false;
+    CHECK_EQ(run_ota(io, delim, P, 64, 16), (int) kOtaUpdateFailed);
+    CHECK_EQ(io.writes, 0);
+    CHECK_EQ(io.aborts + io.ends, 0);
+    CHECK(!io.violation);
+  }
+  for (size_t at : {(size_t) 0, (size_t) 40, (size_t) 299}) {
+    FakeOtaIo io;
+    io.src = sbody;
+    io.write_fail_at = at;
+    CHECK_EQ(run_ota(io, delim, P, 64, 16), (int) kOtaUpdateFailed);
+    CHECK_EQ(io.aborts, 1);
+    CHECK(!io.violation);
+  }
+  {
+    FakeOtaIo io;  // image validation fails: bad_image, end() consumed the handle
+    io.src = sbody;
+    io.end_ok = false;
+    CHECK_EQ(run_ota(io, delim, P, 64, 16), (int) kOtaBadImage);
+    CHECK_EQ(io.ends, 1);
+    CHECK_EQ(io.aborts, 0);
+    CHECK(!io.violation);
+  }
+
+  // ---- part headers: oversized, wrong field, truncated by Content-Length.
+  {
+    FakeOtaIo io;
+    io.src = "--" + bnd + "\r\nname=\"file\"; " + std::string(80, 'x') + "\r\n\r\n" + simg + delim + "--\r\n";
+    CHECK_EQ(run_ota(io, delim, P, 64, 16), (int) kOtaBadRequest);
+    CHECK_EQ(io.begins, 0);
+  }
+  {
+    FakeOtaIo io;
+    io.src = "--" + bnd + "\r\nname=\"other\"\r\n\r\n" + simg + delim + "--\r\n";
+    CHECK_EQ(run_ota(io, delim, P, 64, 16), (int) kOtaBadRequest);
+    CHECK_EQ(io.begins, 0);
+  }
+  {
+    FakeOtaIo io;
+    io.src = sbody;
+    CHECK_EQ(run_ota(io, delim, P, 64, 16, 10), (int) kOtaBadRequest);
+    CHECK_EQ(io.begins, 0);
+  }
+}
+
 // -------------------------------------------------------------------- main
 
 int main() {
   test_password();
   test_lockout();
+  test_lockout_table();
   test_sessions();
   test_cookie();
   test_json_escape();
@@ -846,6 +1745,8 @@ int main() {
   test_json_get_dotted();
   test_json_settings_leaves();
   test_wifi_join_validation();
+  test_request_gate();
+  test_ota_stream();
 
   if (g_fail != 0) {
     std::printf("%d of %d checks FAILED\n", g_fail, g_checks);

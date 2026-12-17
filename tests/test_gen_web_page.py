@@ -1,11 +1,15 @@
-"""Checks tools/gen_web_page.py: the webui page header it emits, the exact
-deflate round-trip, and every refusal guard (missing/unreadable input, no
-</html>, compressed size over the 110 KB budget, zero-length output) —
-including that a failed run leaves no (partial) output file behind.
+"""Checks tools/gen_web_page.py: the webui page header it emits (deflate
+round-trip, PAGE_ETAG), the conservative minifier, and every refusal guard
+(missing/unreadable input, no </html>, compressed size over the 110 KB
+budget, zero-length output) — including that a failed run leaves no
+(partial) output file behind. Also checks the embedded page itself: the
+committed header is current, every inline script parses (node --check),
+no external URLs, and the routes / JSON keys it uses exist in webui.h.
 
 Run from the project root:
     python3 -I tests/test_gen_web_page.py -v
 """
+import hashlib
 import importlib.util
 import os
 import re
@@ -32,6 +36,20 @@ def load_tool():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def inline_scripts(html):
+    return re.findall(r"<script>(.*?)</script>", html, re.S)
+
+
+def node_check(test, source, label):
+    """Fail test unless node --check accepts the JS source."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "s.js")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(source)
+        proc = subprocess.run(["node", "--check", path], capture_output=True, text=True)
+        test.assertEqual(proc.returncode, 0, f"{label}: {proc.stderr}")
 
 
 def parse_header(text):
@@ -134,13 +152,25 @@ class ToolCliTest(unittest.TestCase):
     def test_header_roundtrip_and_format(self):
         text = self.run_case(SAMPLE, expect_ok=True)
         blob = parse_header(text)
-        self.assertEqual(zlib.decompress(blob), SAMPLE)  # exact round-trip
+        self.assertEqual(zlib.decompress(blob), load_tool().minify(SAMPLE))  # exact round-trip
         self.assertEqual(header_len(text), len(blob))    # LEN matches the array
         self.assertIn("#pragma once", text)
         self.assertIn("namespace webui {", text)
         self.assertIn("static const uint8_t PAGE_DEFLATED[] = {", text)
         self.assertIn(f"static const size_t PAGE_DEFLATED_LEN = {len(blob)};", text)
         self.assertIn("}  // namespace webui", text)
+
+    def test_header_emits_page_etag(self):
+        # C5: PAGE_ETAG = "\"<first 16 hex of sha256(deflated blob)>\"", inside namespace webui,
+        # and the same input always gives the same header.
+        text = self.run_case(SAMPLE, expect_ok=True)
+        blob = parse_header(text)
+        tag = hashlib.sha256(blob).hexdigest()[:16]
+        line = f'static const char PAGE_ETAG[] = "\\"{tag}\\"";'
+        self.assertIn(line, text)
+        self.assertLess(text.index("namespace webui {"), text.index(line))
+        self.assertLess(text.index(line), text.index("}  // namespace webui"))
+        self.assertEqual(self.run_case(SAMPLE, expect_ok=True), text)  # deterministic
 
     def test_missing_input_fails_without_output(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -185,8 +215,22 @@ class MainInProcessTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tool = load_tool()
 
-    def test_limit_constant_is_110k(self):
+    def test_budget_is_110k(self):
+        # The documented budget (spec §10: page ~90 KB compressed, 110 KB guard); a change is deliberate.
         self.assertEqual(self.tool.MAX_COMPRESSED, 110 * 1024)
+
+    def test_refuses_page_over_the_real_limit(self):
+        # Incompressible bytes just over MAX_COMPRESSED (the constant as shipped) must be refused.
+        payload = os.urandom(self.tool.MAX_COMPRESSED + 1024) + b"</html>"
+        self.assertGreater(len(self.tool.compress(payload)), self.tool.MAX_COMPRESSED)
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "in.html")
+            with open(src, "wb") as f:
+                f.write(payload)
+            out = os.path.join(tmp, "page.h")
+            rc = self.tool.main(["gen_web_page.py", src, out])
+            self.assertEqual(rc, 1)
+            self.assertFalse(os.path.exists(out))
 
     def test_monkeypatched_limit_rejects(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -204,9 +248,77 @@ class MainInProcessTest(unittest.TestCase):
             self.assertFalse(os.path.exists(out))
 
 
+class MinifyTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tool = load_tool()
+
+    def mini(self, html, notes=None):
+        return self.tool.minify(html.encode("utf-8"), notes).decode("utf-8")
+
+    def test_strips_indentation_and_comment_lines_only(self):
+        src = ("<html>\n  <body>\n    <p>a</p>\n    <!-- note -->\n<script>\n  'use strict';\n"
+               "  // a comment\n  /* block\n     comment */\n  let a = 1 /* kept */ + 2\n\n"
+               "  let b = a   // trailing comments stay\n  /* c */ let d = 3;\n</script>\n"
+               "<style>\n  /* css note */\n  p{color:red}\n</style></body></html>")
+        out = self.mini(src)
+        self.assertEqual(out, "<html>\n<body>\n<p>a</p>\n<script>\n'use strict';\n"
+                              "let a = 1 /* kept */ + 2\nlet b = a   // trailing comments stay\n"
+                              "/* c */ let d = 3;\n</script>\n<style>\np{color:red}\n</style></body></html>")
+
+    def test_never_joins_script_lines(self):
+        src = "<script>\nlet a = 1\n  // c\n\n  let b = a\n(b)\n</script></html>"
+        self.assertEqual(self.mini(src), "<script>\nlet a = 1\nlet b = a\n(b)\n</script></html>")
+
+    def test_comment_markers_inside_literals_are_not_comments(self):
+        src = ("<script>\n  const re = /\\/\\/ '\"/g, s = '// no', t = `/* ${1} */`;\n"
+               "  const u = \"/* no */\"; const v = a / b / c;\n  //x\n</script></html>")
+        out = self.mini(src)
+        self.assertIn("const re = /\\/\\/ '\"/g, s = '// no', t = `/* ${1} */`;\n", out)
+        self.assertIn('const u = "/* no */"; const v = a / b / c;\n</script>', out)
+
+    def test_unsafe_scripts_are_left_verbatim(self):
+        for body in ("\n  const t = `line one\n    line two`;\n  // c\n",   # multi-line template
+                     "\n  const s = 'one \\\n    two';\n  // c\n",          # string line continuation
+                     "\n  const t = `a\\\n    b`;\n  // c\n",                 # template line continuation
+                     "\n  if (p) /^\\/*$/.test(s)\n  // c */\n  x();\n",      # / after an if condition
+                     "\n  for await (const x of y) /a/.test(x);\n  // c\n",     # for await (…)
+                     "\n  const r = /unterminated\n  // c\n",                  # broken regex
+                     "\n  /* never closed\n  x();\n"):                        # unterminated comment
+            notes = []
+            src = "<script>" + body + "</script></html>"
+            self.assertEqual(self.mini(src, notes), src)
+            self.assertEqual(len(notes), 1, notes)
+
+    def test_line_comment_ends_at_every_js_line_terminator(self):
+        for sep in ("\u2028", "\u2029", "\r"):
+            src = "<script>\n  // note" + sep + "doWork()\n  x()\n</script></html>"
+            self.assertIn("doWork()", self.mini(src), repr(sep))
+
+    def test_division_after_plain_parens_still_minifies(self):
+        src = "<script>\n  const v = (a + b) / (c) / 2;\n  // c\n</script></html>"
+        self.assertEqual(self.mini(src), "<script>\nconst v = (a + b) / (c) / 2;\n</script></html>")
+
+    def test_blanks_before_an_element_and_conditional_comments_stay(self):
+        src = "<p>\n  text <textarea>x</textarea>\n  <!--[if IE]><p>a</p><![endif]-->\n  <!-- gone -->\n</p></html>"
+        self.assertEqual(self.mini(src), "<p>\ntext <textarea>x</textarea>\n<!--[if IE]><p>a</p><![endif]-->\n</p></html>")
+
+    def test_pre_textarea_and_attribute_values_verbatim(self):
+        src = ('<pre>\n   keep   \n\n  this\n</pre>\n<textarea>\n  x\n</textarea>\n'
+               '<p title="multi\n   line">\n   y</p></html>')
+        self.assertEqual(self.mini(src), '<pre>\n   keep   \n\n  this\n</pre>\n<textarea>\n  x\n</textarea>\n'
+                                         '<p title="multi\n   line">\ny</p></html>')
+
+    def test_non_utf8_input_is_unchanged(self):
+        data = bytes(range(256)) + b"</html>"
+        self.assertEqual(self.tool.minify(data), data)
+
+
 class EmbeddedPageTest(unittest.TestCase):
-    """The committed web/web_page.h is web/index.html regenerated, and the
-    page's frame-rate control offers exactly the contract's fps values."""
+    """The committed web/web_page.h is web/index.html regenerated (minified),
+    the page's scripts parse, it is self-contained, the routes and JSON keys
+    it uses exist in the backend, and its frame-rate control offers exactly
+    the contract's fps values."""
 
     def read(self, rel, mode="r"):
         with open(os.path.join(ROOT, rel), mode) as f:
@@ -218,9 +330,50 @@ class EmbeddedPageTest(unittest.TestCase):
         return [int(v) for v in m.group(1).split(",")]
 
     def test_committed_header_matches_page(self):
-        blob = parse_header(self.read("web/web_page.h"))
-        self.assertEqual(zlib.decompress(blob), self.read("web/index.html", "rb"),
+        header = self.read("web/web_page.h")
+        blob = parse_header(header)
+        self.assertEqual(zlib.decompress(blob), load_tool().minify(self.read("web/index.html", "rb")),
                          "web/web_page.h is stale: run tools/gen_web_page.py")
+        self.assertIn(f'PAGE_ETAG[] = "\\"{hashlib.sha256(blob).hexdigest()[:16]}\\""', header)
+
+    @unittest.skipUnless(shutil.which("node"), "node not available")
+    def test_inline_scripts_parse(self):
+        html = self.read("web/index.html")
+        shipped = load_tool().minify(html.encode("utf-8")).decode("utf-8")
+        for label, page in (("source", html), ("minified", shipped)):
+            scripts = inline_scripts(page)
+            self.assertEqual(len(scripts), 4, label)
+            for i, src in enumerate(scripts):
+                node_check(self, src, f"{label} script {i}")
+
+    def test_no_external_urls(self):
+        # The clock may be offline: the page loads nothing from elsewhere. Only the SVG
+        # namespace URI (an identifier, never fetched) may appear.
+        allowed = {"http://www.w3.org/2000/svg"}
+        urls = set(re.findall(r"https?://[^\s\"'<>)]+", self.read("web/index.html")))
+        self.assertEqual(urls - allowed, set())
+
+    @unittest.skipUnless(os.path.exists(os.path.join(ROOT, "webui.h")), "webui.h not present")
+    def test_page_routes_and_keys_exist_in_backend(self):
+        html = self.read("web/index.html")
+        backend = self.read("webui.h")
+        if os.path.exists(os.path.join(ROOT, "webui_logic.h")):
+            backend += self.read("webui_logic.h")
+        routes = set(re.findall(r"'(/api/[a-z_/]+)'", html))
+        self.assertGreaterEqual(len(routes), 15, routes)
+        for route in sorted(routes):
+            self.assertIn(f'"{route}"', backend, f"route {route} not served by webui.h")
+        # JSON keys and error slugs the page reads or sends (each must also appear in the page).
+        keys = """ok error field tries_left retry_after_s name ip firmware wifi ssid signal connected
+            uptime_s free_heap chip_temp_c ha_connected face render_as entity has_data updated_ago_s
+            cond temp humidity wind wind_unit el current_ssid ap_ssid ap_password networks rssi secure
+            host brightness night on from_min to_min cycle interval_s faces show_for hour12 fahrenheit
+            bg no_data_fun icon_white wlayout design around fps night_rate pause_dim username password
+            current new confirm version settings bad_current bad_password confirm_mismatch
+            bad_credentials locked bad_value bad_backup bad_ssid""".split()
+        for key in keys:
+            self.assertRegex(html, r"\b" + key + r"\b", f"{key} no longer used by the page: update the list")
+            self.assertRegex(backend, r'(\\"|")' + key + r'(\\"|")', f"JSON key/slug {key} not in the backend")
 
     def test_page_fps_options_match_contract(self):
         html = self.read("web/index.html")
@@ -258,7 +411,8 @@ class HeaderCompilesTest(unittest.TestCase):
                         "int main() {\n"
                         '  printf("%zu\\n", webui::PAGE_DEFLATED_LEN);\n'
                         "  return webui::PAGE_DEFLATED_LEN == sizeof(webui::PAGE_DEFLATED)\n"
-                        "         && webui::PAGE_DEFLATED[0] == 0x78 ? 0 : 1;\n"
+                        "         && webui::PAGE_DEFLATED[0] == 0x78\n"
+                        "         && sizeof(webui::PAGE_ETAG) == 19 && webui::PAGE_ETAG[0] == '\"' ? 0 : 1;\n"
                         "}\n")
             exe = os.path.join(tmp, "check")
             proc = subprocess.run(["g++", "-std=c++17", cpp, "-o", exe],
