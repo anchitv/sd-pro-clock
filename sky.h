@@ -18,11 +18,11 @@
 // Kernels copy palette entries straight into the row buffer; helpers swap on store.
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 
-#include "esphome/components/display/display.h"
 #include "sky_tables.h"
 
 namespace sky {
@@ -62,7 +62,7 @@ enum FunBg {
 namespace impl {
 
 constexpr int W = 240, H = 240, STRIP = 60;
-static const uint8_t BAYER4[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+inline constexpr uint8_t BAYER4[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
 constexpr bool DITHER = true;  // OPT.dither in the reference; always on
 
 /* ---------- helpers (per frame / per row only) ---------- */
@@ -87,7 +87,7 @@ inline float smoothf(float e0, float e1, float x) {
 }
 
 // mulberry32 / integer hash, exactly as in the reference (bolt shapes, flake motion).
-inline uint32_t imul32(uint32_t a, uint32_t b) { return (uint32_t)((int64_t)a * (int64_t)b) & 0xFFFFFFFFu; }
+inline uint32_t imul32(uint32_t a, uint32_t b) { return a * b; }
 struct Mulberry {
   uint32_t a;
   explicit Mulberry(uint32_t seed) : a(seed) {}
@@ -194,7 +194,7 @@ inline bool expNegQ30(float q, int32_t &v) {
   if (n >= 112) return false;
   const int64_t ONE = 1 << 30, F = (int64_t)(qf & 0xFFFFFu) << 6;  // remainder, Q30
   int64_t p = ONE - F / 4;
-  p = ONE - ((F * p) >> 30) / 3;
+  p = ONE - (uint32_t)((F * p) >> 30) / 3u;  // >= 0 and < 2^26: a 32-bit divide
   p = ONE - ((F * p) >> 30) / 2;
   p = ONE - ((F * p) >> 30);
   v = (int32_t)(((int64_t)EXPN16[n] * p) >> 30);
@@ -218,7 +218,6 @@ inline long lroundExpNeg(int scale, float q) {
 // Palette/lookup values are plain RGB565 (r5<<11|g6<<5|b5); row buffers store the
 // byte-swapped value so the panel sees big-endian bytes.
 inline uint16_t swap565(uint16_t v) { return (uint16_t)((v >> 8) | (v << 8)); }
-inline void put565(uint16_t *row, int x, uint16_t v565) { row[x] = swap565(v565); }
 inline uint16_t get565(const uint16_t *row, int x) { return swap565(row[x]); }
 
 // Alpha-blend one pixel of the strip row (a: 0..256), as in the reference blend().
@@ -261,43 +260,68 @@ inline void setLevel(LevelSet &L, int k, Col col, float alpha, float hazeW, int 
   L.M[k] = (uint8_t)(mode ? mode : 0);
 }
 
+// rowPal's level colours before the dither depend only on L, FR and the row's
+// SKYR/G/B, HAZE and ROWA; a row whose inputs equal the previous row's reuses them
+// (PCR/PCG/PCB). begin()/begin_fun() and the kernels that change a LevelSet between
+// rows (aurora, synthwave) reset g_pc_L.
+extern const LevelSet *g_pc_L;
+extern int16_t g_pc_in[5], PCR[MAXL], PCG[MAXL], PCB[MAXL];
+
 inline void rowPal(int y, const LevelSet &L) {
   const int sr = SKYR[y], sg = SKYG[y], sb = SKYB[y], hz = HAZE[y], ra = ROWA[y];
   const int bo = (y & 3) << 2;
-  const int hr = FR.hc[0], hg = FR.hc[1], hb = FR.hc[2], fla = FR.fla;
-  const int fr = FR.fc[0], fg = FR.fc[1], fb = FR.fc[2];
+  if (&L != g_pc_L || sr != g_pc_in[0] || sg != g_pc_in[1] || sb != g_pc_in[2] || hz != g_pc_in[3] || ra != g_pc_in[4]) {
+    g_pc_L = &L;
+    g_pc_in[0] = (int16_t)sr;
+    g_pc_in[1] = (int16_t)sg;
+    g_pc_in[2] = (int16_t)sb;
+    g_pc_in[3] = (int16_t)hz;
+    g_pc_in[4] = (int16_t)ra;
+    const int hr = FR.hc[0], hg = FR.hc[1], hb = FR.hc[2], fla = FR.fla;
+    const int fr = FR.fc[0], fg = FR.fc[1], fb = FR.fc[2];
+    for (int k = 0; k < L.n; k++) {
+      int tr = L.R[k], tg = L.G[k], tb = L.B[k];
+      const int hw = (hz * L.Hw[k]) >> 8;
+      if (hw) {
+        tr += ((hr - tr) * hw) >> 8;
+        tg += ((hg - tg) * hw) >> 8;
+        tb += ((hb - tb) * hw) >> 8;
+      }
+      int a = L.A[k] + ra;
+      a = a < 0 ? 0 : a > 256 ? 256 : a;
+      int r, g, b;
+      if (L.M[k] == 0) {
+        r = sr + (((tr - sr) * a) >> 8);
+        g = sg + (((tg - sg) * a) >> 8);
+        b = sb + (((tb - sb) * a) >> 8);
+      } else {
+        r = sr + ((tr * a) >> 8);
+        g = sg + ((tg * a) >> 8);
+        b = sb + ((tb * a) >> 8);
+        if (r > 255) r = 255;
+        if (g > 255) g = 255;
+        if (b > 255) b = 255;
+      }
+      if (fla) {
+        r += ((fr - r) * fla) >> 8;
+        g += ((fg - g) * fla) >> 8;
+        b += ((fb - b) * fla) >> 8;
+      }
+      PCR[k] = (int16_t)r;
+      PCG[k] = (int16_t)g;
+      PCB[k] = (int16_t)b;
+    }
+  }
+  int dr[4], dg[4];  // this row's dither offsets per phase
+  for (int p = 0; p < 4; p++) {
+    const int t = DITHER ? BAYER4[bo + p] : 8;
+    dr[p] = t >> 1;
+    dg[p] = t >> 2;
+  }
   for (int k = 0; k < L.n; k++) {
-    int tr = L.R[k], tg = L.G[k], tb = L.B[k];
-    const int hw = (hz * L.Hw[k]) >> 8;
-    if (hw) {
-      tr += ((hr - tr) * hw) >> 8;
-      tg += ((hg - tg) * hw) >> 8;
-      tb += ((hb - tb) * hw) >> 8;
-    }
-    int a = L.A[k] + ra;
-    a = a < 0 ? 0 : a > 256 ? 256 : a;
-    int r, g, b;
-    if (L.M[k] == 0) {
-      r = sr + (((tr - sr) * a) >> 8);
-      g = sg + (((tg - sg) * a) >> 8);
-      b = sb + (((tb - sb) * a) >> 8);
-    } else {
-      r = sr + ((tr * a) >> 8);
-      g = sg + ((tg * a) >> 8);
-      b = sb + ((tb * a) >> 8);
-      if (r > 255) r = 255;
-      if (g > 255) g = 255;
-      if (b > 255) b = 255;
-    }
-    if (fla) {
-      r += ((fr - r) * fla) >> 8;
-      g += ((fg - g) * fla) >> 8;
-      b += ((fb - b) * fla) >> 8;
-    }
-    const int o = k << 2;
+    const int r = PCR[k], g = PCG[k], b = PCB[k], o = k << 2;
     for (int p = 0; p < 4; p++) {
-      const int t = DITHER ? BAYER4[bo + p] : 8;
-      int r5 = (r + (t >> 1)) >> 3, g6 = (g + (t >> 2)) >> 2, b5 = (b + (t >> 1)) >> 3;
+      int r5 = (r + dr[p]) >> 3, g6 = (g + dg[p]) >> 2, b5 = (b + dr[p]) >> 3;
       if (r5 > 31) r5 = 31;
       if (g6 > 63) g6 = 63;
       if (b5 > 31) b5 = 31;
@@ -318,10 +342,17 @@ template <typename F> inline void setRows(int16_t *arr, F fn) {
   for (int y = 0; y < H; y++) arr[y] = (int16_t)std::lround(fn(float(y) / (H - 1), y));
 }
 
+constexpr int MAX_BOLT_SEGS = 256;
+struct BoltSeg {
+  int16_t xa, ya, xb, yb;
+  uint16_t alpha;  // 0..256
+};
+
 // Per-background scratch. Only one background is active at a time, so the members
 // share one union (the largest member decides the footprint: 4 KB). The weather sky
-// uses it too (sky member); a change of background is a static-key change, so every
-// setup rebuilds its part of the union when it becomes active.
+// uses it too (sky member; bolt, rebuilt on every lightning flash frame, which uses
+// no other member); a change of background is a static-key change, so every setup
+// rebuilds its part of the union when it becomes active.
 union FunScratch {
   struct {
     uint32_t COLW[240];      // per column: edge height | ray << 8 | ridge << 16
@@ -349,6 +380,9 @@ union FunScratch {
     float hzp[240];          // exceptional: 0.7 * t^2.2 per row (HAZE factor)
     int16_t fy[110], ix[110];  // snow/hail: flake head row and column of this frame
   } sky;
+  struct {
+    BoltSeg seg[MAX_BOLT_SEGS];  // lightning: this flash frame's bolt
+  } bolt;
 };
 inline FunScratch g_fun;
 
@@ -387,47 +421,77 @@ inline float glowFnOcean(float r) {
 }
 
 // fn(r) -> 0..1; jk = jitter strength used by the kernel.
+// The sun and moon glows are ca e^(-r^2 / b) + cc e^(-r / d) (an el change rebuilds the
+// sun's table): their level comes from expNegQ30 when the whole error interval (margin
+// 2^-16 of full scale, far above expNegQ30's error and that of the float function)
+// rounds to one level, else from the float function (as lroundExpNeg does).
 inline void buildGL(int shift, int NG, int base, GlowFn fn, int jk) {
   const float m = 1.0f + 7.5f * (jk ? jk : 0) / 256.0f;
+  const bool sun = fn == GLOW_SUN;
+  const float ib = sun ? 1 / (gK.gr * gK.gr) : 1 / 900.0f, id = sun ? 1 / (gK.gr * 0.3f) : 1 / 22.0f;
+  const float sc = (NG - 1) * 16777216.0f;  // coefficients in levels, Q24
+  const int64_t ca = (int64_t)((sun ? gK.gs * 0.6f : 0.36f) * sc), cc = (int64_t)((sun ? gK.gs * 0.4f : 0.22f) * sc);
+  const int64_t M = (int64_t)(NG - 1) << 14, E7 = 979126;  // margin; e^-7 in Q30, rounded up (bound for q >= 7)
   for (int i = 0; i < 2048; i++) {
-    const float r = sqrtf(((i << shift) + (1 << shift) / 2) / m);
-    float f;
-    if (fn == GLOW_SUN) f = glowFnR(r);
-    else if (fn == GLOW_MOON) f = glowFnMoon(r);
-    else f = glowFnOcean(r);
-    f = clampf(f, 0, 1);
-    GL[i] = (uint8_t)((base + clampi((int)floorf(f * (NG - 1) + 0.5f), 0, NG - 1)) << 2);
+    const float r2 = ((i << shift) + (1 << shift) / 2) / m, r = sqrtf(r2);
+    int lv = -1;
+    if (fn != GLOW_OCEAN) {
+      int32_t e1, e2;
+      const bool k1 = expNegQ30(r2 * ib, e1), k2 = expNegQ30(r * id, e2);
+      const int64_t lo = ((ca * (k1 ? e1 : 0) + cc * (k2 ? e2 : 0)) >> 24) - M + (1 << 29);
+      const int64_t hi = ((ca * (k1 ? e1 : E7) + cc * (k2 ? e2 : E7)) >> 24) + M + (1 << 29);
+      if ((lo >> 30) == (hi >> 30)) lv = clampi((int)(lo >> 30), 0, NG - 1);
+    }
+    if (lv < 0) {
+      float f;
+      if (fn == GLOW_SUN) f = glowFnR(r);
+      else if (fn == GLOW_MOON) f = glowFnMoon(r);
+      else f = glowFnOcean(r);
+      f = clampf(f, 0, 1);
+      lv = clampi((int)floorf(f * (NG - 1) + 0.5f), 0, NG - 1);
+    }
+    GL[i] = (uint8_t)((base + lv) << 2);
   }
 }
 
 /* ---------- perspective cloud plane (per-row setup, integer per pixel) ---------- */
 
+// The reference's maths in integers (32-bit hardware divide; yh, oy whole numbers):
+// K12 = K in Q12, truncated (so K12 / dist >> 12 = floor(K / dist)), A22 = s0 * yh in
+// Q22 (s = A22 / dist), ox in Q22, the shear in Q30. Rounding is floor(x + 1/2), the
+// reference's Math.round.
 struct Plane {
-  int tw, th;
-  float s0, K, yh, ox, oy, sh;
+  int tw, th, yh, oy;
+  uint32_t K12, A22;
+  int32_t ox22, sh30;
 };
 extern int PR_ROW, PR_U, PR_DU;
 
 inline void planeRow(const Plane &P, int y) {
-  const float dist = P.yh - y, s = P.s0 * P.yh / dist;
-  const int v = (int)floorf(P.K / dist + P.oy);
+  const uint32_t dist = (uint32_t)(P.yh - y);
+  const int v = (int)(P.K12 / dist >> 12) + P.oy;
   PR_ROW = (((v % P.th) + P.th) % P.th) * P.tw;
-  PR_U = (int)std::lround((P.ox - 120 * s + P.sh * y) * 256);
-  PR_DU = (int)std::lround(s * 256);
+  const uint32_t s = P.A22 / dist, s120 = 120 * s + 120 * (P.A22 % dist) / dist;  // s, 120 s in Q22
+  PR_U = (int)((P.ox22 - (int64_t)s120 + (((int64_t)P.sh30 * y) >> 8) + (1 << 13)) >> 14);
+  PR_DU = (int)((s + (1 << 13)) >> 14);
 }
 
 /* ---------- sprites ---------- */
 
 extern uint32_t g_tms;  // frame time base (ms)
 
-// Star list is in flash (sky_STX/STY/STM/STP). Twinkle + extinction as in the
-// reference; vis(x,y) 0..256 optional cloud/horizon filter, filter global 0..256.
+// Star list is in flash (sky_STX/STY/STM/STP; per row: sky_STROW/STLIST). Twinkle +
+// extinction as in the reference; vis(x,y) 0..256 optional cloud/horizon filter,
+// filter global 0..256.
+static_assert(sizeof(sky_STX) == sky_NSTAR && sizeof(sky_STY) == sky_NSTAR && sky_NSTAR <= 256 &&
+                  sizeof(sky_STROW) / sizeof(sky_STROW[0]) == H + 1,
+              "star tables: sky_STLIST holds uint8 indices < sky_NSTAR, sky_STROW one start per row + 1");
 typedef int (*VisFn)(int x, int y);
-inline int visNone(int, int) { return 256; }
 
 inline void stampStarsRow(uint16_t *row, int y, int vis, VisFn filter) {
   const uint32_t tms = g_tms;
-  for (int i = 0; i < 170; i++) {
+  for (int k = sky_STROW[y]; k < sky_STROW[y + 1]; k++) {  // the stars on rows y-1..y+1
+    const int i = sky_STLIST[k];
     const int sy = sky_STY[i];
     // main pixel plus, for bright stars, the four cross arms (rows y-1..y+1)
     if (sy != y && !(sky_STM[i] > 190 && (sy == y - 1 || sy == y + 1))) continue;
@@ -446,8 +510,6 @@ inline void stampStarsRow(uint16_t *row, int y, int vis, VisFn filter) {
         const int a2 = a >> 2;
         blend(row, x - 1, y, (uint8_t)r, 232, (uint8_t)b, (uint8_t)a2);
         blend(row, x + 1, y, (uint8_t)r, 232, (uint8_t)b, (uint8_t)a2);
-        blend(row, x, y - 1, (uint8_t)r, 232, (uint8_t)b, (uint8_t)a2);
-        blend(row, x, y + 1, (uint8_t)r, 232, (uint8_t)b, (uint8_t)a2);
       }
     } else {
       // cross arm of a bright star one row up/down
@@ -523,17 +585,12 @@ inline FlashState flashState(uint32_t tms, uint32_t frameMs, int seed) {
   return fs;
 }
 
-// Bolt segments (precomputed per flash frame), then stamped per row.
-constexpr int MAX_BOLT_SEGS = 256;
-struct BoltSeg {
-  int16_t xa, ya, xb, yb;
-  uint8_t alpha;  // 0..256
-};
-extern BoltSeg g_bolt[MAX_BOLT_SEGS];
+// Bolt segments (precomputed per flash frame into g_fun.bolt), then stamped per row.
 extern int g_bolt_n;
 
 inline void makeBolt(int seed) {
   Mulberry R((uint32_t)seed);
+  BoltSeg *segs = g_fun.bolt.seg;
   g_bolt_n = 0;
   // The reference's walk() recurses depth-first and interleaves the child's random
   // draws with the parent's loop; reproduce that with an explicit stack so the RNG
@@ -561,8 +618,8 @@ inline void makeBolt(int seed) {
     const int nx = (int)std::lround(w.x + (R.next() - 0.5f) * 16.0f + w.dirn * 3.0f);
     const int ny = (int)std::lround(w.y + 7.0f + R.next() * 9.0f);
     if (g_bolt_n < MAX_BOLT_SEGS)
-      g_bolt[g_bolt_n++] = {(int16_t)w.x, (int16_t)w.y, (int16_t)nx, (int16_t)ny,
-                            (uint8_t)std::lround(256.0f * w.alpha)};
+      segs[g_bolt_n++] = {(int16_t)w.x, (int16_t)w.y, (int16_t)nx, (int16_t)ny,
+                          (uint16_t)std::lround(256.0f * w.alpha)};
     w.x = nx;
     w.y = ny;
     w.i++;
@@ -577,21 +634,21 @@ inline void makeBolt(int seed) {
 // Bresenham line stamping three pixels wide (bolt core + halo), per row.
 inline void stampBoltRow(uint16_t *row, int y, float amt) {
   for (int s = 0; s < g_bolt_n; s++) {
-    const BoltSeg &sg = g_bolt[s];
-    const int a = (int)std::lround(sg.alpha * amt);
-    if (a <= 0) continue;
+    const BoltSeg &sg = g_fun.bolt.seg[s];
     // iterate the segment's pixels on row y
     int xa = sg.xa, ya = sg.ya;
     const int xb = sg.xb, yb = sg.yb;
     if (y < std::min(ya, yb) || y > std::max(ya, yb)) continue;
+    const int a = (int)std::lround(sg.alpha * amt);
+    if (a <= 0) continue;
     const int dx = std::abs(xb - xa), dy = -std::abs(yb - ya);
     const int sx = xa < xb ? 1 : -1, sy = ya < yb ? 1 : -1;
     int e = dx + dy;
     for (;;) {
       if (ya == y) {
-        blend(row, xa, y, 246, 242, 255, (uint8_t)a);
-        blend(row, xa - 1, y, 190, 175, 255, (uint8_t)(a >> 1));
-        blend(row, xa + 1, y, 190, 175, 255, (uint8_t)(a >> 1));
+        blend(row, xa, y, 246, 242, 255, a);
+        blend(row, xa - 1, y, 190, 175, 255, a >> 1);
+        blend(row, xa + 1, y, 190, 175, 255, a >> 1);
       }
       if (xa == xb && ya == yb) break;
       const int e2 = 2 * e;
@@ -607,47 +664,16 @@ inline void stampBoltRow(uint16_t *row, int y, float amt) {
   }
 }
 
-// Snow flakes / hail pellets: positions from the reference's makeFlakes + motion.
-constexpr int MAX_FLAKES = 110, MAX_PELLETS = 70;
-struct Flake {
-  int16_t x, y;
-  uint8_t s;     // 1..3
-  float v, amp, w, ph;
-};
-extern Flake g_flakes[MAX_FLAKES], g_pellets[MAX_PELLETS];
-extern bool g_flakes_built;
-
-inline void buildFlakes() {
-  {
-    Mulberry R(9);
-    for (int i = 0; i < MAX_FLAKES; i++) {
-      const float r = R.next();
-      Flake &f = g_flakes[i];
-      f.s = (uint8_t)(r < 0.55f ? 1 : r < 0.87f ? 2 : 3);
-      f.x = (int16_t)(R.next() * 240);
-      f.y = (int16_t)(R.next() * 280);
-      f.v = (10 + 13 * f.s) * (0.8f + 0.4f * R.next());
-      f.amp = 2 + R.next() * 5;
-      f.w = 0.0006f + R.next() * 0.0012f;
-      f.ph = R.next() * 6.28f;
-    }
-  }
-  {
-    Mulberry R(19);
-    for (int i = 0; i < MAX_PELLETS; i++) {
-      const float r = R.next();
-      Flake &f = g_pellets[i];
-      f.s = (uint8_t)(r < 0.55f ? 1 : r < 0.87f ? 2 : 3);
-      f.x = (int16_t)(R.next() * 240);
-      f.y = (int16_t)(R.next() * 280);
-      f.v = (10 + 13 * f.s) * (0.8f + 0.4f * R.next());
-      f.amp = 2 + R.next() * 5;
-      f.w = 0.0006f + R.next() * 0.0012f;
-      f.ph = R.next() * 6.28f;
-    }
-  }
-  g_flakes_built = true;
-}
+// Snow flakes / hail pellets: the reference's makeFlakes (flash tables sky_FLAKES /
+// sky_PELLETS, sizes sky_FLAKES_S / sky_PELLETS_S) + motion.
+constexpr int MAX_PELLETS = 70;
+// The tables must cover the counts setupSky gives (110 or 40 flakes, MAX_PELLETS
+// pellets) and fit the per-frame fy/ix arrays, or prepSnow/stampSnowRow go out of bounds.
+static_assert(sizeof(sky_FLAKES) / sizeof(sky_FLAKES[0]) == 110 && sizeof(sky_FLAKES_S) == 110, "flake tables");
+static_assert(sizeof(sky_PELLETS) / sizeof(sky_PELLETS[0]) == MAX_PELLETS && sizeof(sky_PELLETS_S) == MAX_PELLETS,
+              "pellet tables");
+static_assert(sizeof(g_fun.sky.fy) == 110 * sizeof(int16_t) && sizeof(g_fun.sky.ix) == sizeof(g_fun.sky.fy),
+              "fy/ix hold one entry per flake (pellets: MAX_PELLETS <= 110)");
 
 struct SnowSpec {
   int n{0};
@@ -658,35 +684,40 @@ extern SnowSpec g_snow;
 
 // Flake positions of this frame (they move with time only), computed once per frame
 // by setupSky instead of per flake per row: head row fy, and column ix for the flakes
-// that touch a row 0..239 (the only ones stampSnowRow draws).
+// that touch a row 0..239 (the only ones stampSnowRow draws). The time terms are
+// reduced to their period in double (a float of millis() loses the motion within days).
 inline void prepSnow() {
-  const float tms = (float)g_tms;
+  const uint32_t tms = g_tms;
+  const double ts = tms / 1000.0;
   const int n = g_snow.pellets ? MAX_PELLETS : g_snow.n;
-  const Flake *fs = g_snow.pellets ? g_pellets : g_flakes;
   int16_t *fys = g_fun.sky.fy, *ixs = g_fun.sky.ix;
+  float drift[4];  // tms * 0.004 * s mod 240, per flake size s
+  for (int s = 1; s <= 3; s++) drift[s] = (float)fmod(tms * 0.004 * s, 240.0);
   for (int i = 0; i < n; i++) {
-    const Flake &f = fs[i];
     int fy;
     if (g_snow.pellets) {
-      const float v = 380 + f.v * 6;
-      fy = (int)std::lround(fmodf((float)f.y + v * tms / 1000.0f, 280.0f)) - 20;
+      const float *f = sky_PELLETS[i];  // x, y, v
+      const double v = 380 + f[2] * 6.0;
+      fy = (int)std::lround(fmod(f[1] + v * ts, 280.0)) - 20;
       fys[i] = (int16_t)fy;
       if (fy < 0 || fy > 241) continue;  // rows y..y+2 for y in 0..239
-      float fx = fmodf((float)f.x - fy * 0.12f, 240.0f);
+      float fx = fmodf(f[0] - fy * 0.12f, 240.0f);
       if (fx < 0) fx += 240;
       ixs[i] = (int16_t)std::lround(fx);
     } else {
-      fy = (int)std::lround(fmodf((float)f.y + f.v * tms / 1000.0f, 280.0f)) - 20;
+      const float *f = sky_FLAKES[i];  // x, y, v, amp, w, ph
+      fy = (int)std::lround(fmod(f[1] + f[2] * ts, 280.0)) - 20;
       fys[i] = (int16_t)fy;
       if (fy < -1 || fy > 240) continue;  // rows y-1..y+1 for y in 0..239
       // column from sinfBounds: fx is monotonic in the sine (amp > 0) between wraps, so
       // equal rounding at both bounds, away from the wrap at 0/240, is sinf's result
+      const float dr = drift[sky_FLAKES_S[i]];
       auto fxOf = [&](float sn, float &pre) {
-        pre = (float)f.x + f.amp * sn - tms * 0.004f * f.s;
+        pre = f[0] + f[3] * sn - dr;
         const float fx = fmodf(pre, 240.0f);
         return fmodf(fx + 240.0f, 240.0f);
       };
-      const float a = tms * f.w + f.ph;
+      const float a = (float)fmod(tms * (double)f[4] + f[5], 2 * M_PI);
       float sl, sh, pl, ph;
       long ix = -1;
       if (sinfBounds(a, sl, sh)) {
@@ -705,7 +736,7 @@ inline void prepSnow() {
 inline void stampSnowRow(uint16_t *row, int y) {
   if (g_snow.n <= 0) return;
   const int n = g_snow.pellets ? MAX_PELLETS : g_snow.n;
-  const Flake *fs = g_snow.pellets ? g_pellets : g_flakes;
+  const uint8_t *sz = g_snow.pellets ? sky_PELLETS_S : sky_FLAKES_S;
   const int16_t *fys = g_fun.sky.fy, *ixs = g_fun.sky.ix;
   const Col c = g_snow.col;
   const uint8_t cr = (uint8_t)clampi((int)c.r, 0, 255), cg = (uint8_t)clampi((int)c.g, 0, 255),
@@ -715,7 +746,7 @@ inline void stampSnowRow(uint16_t *row, int y) {
   static const int16_t P3[9][3] = {{0, 0, 245}, {-1, 0, 160}, {1, 0, 160}, {0, -1, 160}, {0, 1, 160},
                                   {-1, -1, 70}, {1, -1, 70}, {-1, 1, 70}, {1, 1, 70}};
   for (int i = 0; i < n; i++) {
-    const Flake &f = fs[i];
+    const int s = sz[i];
     const int fy = fys[i];
     if (g_snow.pellets) {
       if (fy < y || fy > y + 2) continue;  // pattern rows are y..y-2 below the head
@@ -725,14 +756,14 @@ inline void stampSnowRow(uint16_t *row, int y) {
       static const int16_t PH2[2][3] = {{1, 0, 200}, {1, -1, 90}};
       for (int k = 0; k < 3; k++)
         if (fy + PH[k][1] == y) blend(row, ix + PH[k][0], y, cr, cg, cb, (uint8_t)PH[k][2]);
-      if (f.s > 1)
+      if (s > 1)
         for (int k = 0; k < 2; k++)
           if (fy + PH2[k][1] == y) blend(row, ix + PH2[k][0], y, cr, cg, cb, (uint8_t)PH2[k][2]);
     } else {
       if (fy < y - 1 || fy > y + 1) continue;
       const int ix = ixs[i];
-      const int16_t (*pat)[3] = f.s == 1 ? P1 : f.s == 2 ? P2 : P3;
-      const int np = f.s == 1 ? 1 : f.s == 2 ? 4 : 9;
+      const int16_t (*pat)[3] = s == 1 ? P1 : s == 2 ? P2 : P3;
+      const int np = s == 1 ? 1 : s == 2 ? 4 : 9;
       for (int k = 0; k < np; k++)
         if (fy + pat[k][1] == y) blend(row, ix + pat[k][0], y, cr, cg, cb, (uint8_t)pat[k][2]);
     }
@@ -740,16 +771,17 @@ inline void stampSnowRow(uint16_t *row, int y) {
 }
 
 // Starfield parallax stars + planet (the starfield background's own sprite).
+inline float g_plx_off[3];  // per layer: tms * speed / 1000 mod 256 (setupStarfield)
 inline void stampParallaxRow(uint16_t *row, int y) {
   const uint32_t tms = g_tms;
-  static const float SPEED[3] = {1.3f, 3.2f, 7.0f};
   static const int LAYER_A[3] = {150, 210, 256};
-  for (int i = 0; i < 170; i++) {
+  for (int k = sky_STROW[y]; k < sky_STROW[y + 1]; k++) {  // the stars on rows y-1..y+1
+    const int i = sky_STLIST[k];
     const int layer = i % 3;
     const int sy = sky_STY[i];
     const bool arms = layer == 2 && sky_STM[i] > 150;
     if (sy != y && !(arms && (sy == y - 1 || sy == y + 1))) continue;
-    int x = (int)std::lround(fmodf((float)sky_STX[i] - tms * SPEED[layer] / 1000.0f, 256.0f));
+    int x = (int)std::lround(fmodf((float)sky_STX[i] - g_plx_off[layer], 256.0f));
     x = ((x % 256) + 256) % 256;
     if (x >= 240) continue;
     const int ph = (sky_STP[i] + ((tms * (20 + (i & 31))) >> 10)) & 255;
@@ -762,8 +794,6 @@ inline void stampParallaxRow(uint16_t *row, int y) {
         const int a2 = a >> 2;
         blend(row, x - 1, y, (uint8_t)r, 236, (uint8_t)bl, (uint8_t)a2);
         blend(row, x + 1, y, (uint8_t)r, 236, (uint8_t)bl, (uint8_t)a2);
-        blend(row, x, y - 1, (uint8_t)r, 236, (uint8_t)bl, (uint8_t)a2);
-        blend(row, x, y + 1, (uint8_t)r, 236, (uint8_t)bl, (uint8_t)a2);
       }
     } else if (arms) {
       // vertical arm of a bright layer-2 star one row away (same twinkle as the star)
@@ -788,15 +818,14 @@ inline LevelSet LV_A{}, LV_B{};
 inline int16_t SKYR[H], SKYG[H], SKYB[H], HAZE[H], ROWA[H];
 inline FrameHaze FR{};
 inline uint16_t PAL[MAXL * 4];
+inline const LevelSet *g_pc_L{nullptr};
+inline int16_t g_pc_in[5], PCR[MAXL], PCG[MAXL], PCB[MAXL];
 inline uint8_t GL[2048];
 inline int32_t MJ[4], DB[4];
 inline uint8_t LC[256], LS[256], RMAP[256];
 inline int PR_ROW, PR_U, PR_DU;
 inline uint32_t g_tms{0};
-inline BoltSeg g_bolt[MAX_BOLT_SEGS];
 inline int g_bolt_n{0};
-inline Flake g_flakes[MAX_FLAKES], g_pellets[MAX_PELLETS];
-inline bool g_flakes_built{false};
 inline SnowSpec g_snow;
 inline SkyKeyOut gK;
 
@@ -828,19 +857,22 @@ struct SpriteFlags {
 inline SpriteFlags g_sp;
 
 inline int g_strip_next{0};
-inline bool g_flash_active{false};
 
 // Time-invariant frame state (SKYR/G/B, HAZE, ROWA, LV_A/LV_B, GL, LC, LS, RMAP and
 // the fun backgrounds' static tables) depends only on the background and, for the
 // weather sky, the condition and sun elevation. The setups rebuild it only when this
 // key changes ("fresh"); everything that moves with time is still set every frame.
 // Row kernels that modify that state (aurora, synthwave) always set it before use.
+// Of the weather tables, the HAZE/ROWA reset, fog's ROWA and the exceptional's hzp do
+// not depend on el: they are rebuilt only when the kind changes (g_kind_fresh).
 inline int g_static_kind{-1};   // weather condition, or 100 + fun background
 inline uint32_t g_static_el{0};  // bit pattern of el (weather sky; 0 for fun)
+inline bool g_kind_fresh{false};  // the last static_fresh() changed the kind
 inline bool static_fresh(int kind, float el) {
   uint32_t e;
   std::memcpy(&e, &el, sizeof(e));
-  if (kind == g_static_kind && e == g_static_el) return false;
+  g_kind_fresh = kind != g_static_kind;
+  if (!g_kind_fresh && e == g_static_el) return false;
   g_static_kind = kind;
   g_static_el = e;
   return true;
@@ -1136,8 +1168,17 @@ inline void kFogRow(uint16_t *row, int y) {
 
 /* --- sky setup per condition --- */
 
-inline Plane plane(int tw, int th, float s0, float dvTop, float yh, float ox, float oy, float shear) {
-  return Plane{tw, th, s0, dvTop * yh * yh, yh, ox, oy, shear};
+// Per frame, in double like the reference. Valid inputs (the double -> integer
+// conversions and planeRow's 32-bit maths are undefined or wrong outside them):
+// yh >= 240 (dist = yh - y >= 1), 0 <= dvTop yh^2 < 2^19 (K12 < 2^31), 0 <= s0 yh < 512
+// (A22 < 2^31), 120 s0 yh / (yh - 239) < 1024 (120 s in Q22 < 2^32), |ox| < 256 (|ox22|
+// < 2^30), |shear| < 2 (|sh30| < 2^31). The calls below have yh 400..520 (dist >= 161),
+// ox in [-88, 256) and shear <= 0.45; their largest values are K12 1.66e9 (windy), A22
+// 1.53e9 (fog P2) and 120 s 6.6e8 (fog P2). No runtime check: assert() is evaluated in
+// this firmware's release build (assertions "silent", not disabled).
+inline Plane plane(int tw, int th, double s0, double dvTop, int yh, double ox, int oy, double shear) {
+  return Plane{tw, th, yh, oy, (uint32_t)(dvTop * yh * yh * 4096), (uint32_t)std::lround(s0 * yh * 4194304),
+               (int32_t)std::lround(ox * 4194304), (int32_t)std::lround(shear * 1073741824)};
 }
 
 inline void setupSky(int cond, float el, uint32_t tms, uint32_t frameMs) {
@@ -1154,14 +1195,13 @@ inline void setupSky(int cond, float el, uint32_t tms, uint32_t frameMs) {
   FR.hc[0] = (uint8_t)clampi((int)K.h.r, 0, 255);
   FR.hc[1] = (uint8_t)clampi((int)K.h.g, 0, 255);
   FR.hc[2] = (uint8_t)clampi((int)K.h.b, 0, 255);
-  if (fresh) {
+  if (g_kind_fresh) {
     std::memset(HAZE, 0, sizeof(HAZE));
     std::memset(ROWA, 0, sizeof(ROWA));
   }
   g_sun = SunState{};
   g_moon = MoonState{};
   g_snow = SnowSpec{};
-  g_flash_active = false;
   g_vis_y = -1000;
 
   int sx, sy, mx, my;
@@ -1248,7 +1288,7 @@ inline void setupSky(int cond, float el, uint32_t tms, uint32_t frameMs) {
           }
         }
       }
-      g_P1 = plane(256, 128, 0.55f, 0.42f, 480, fmodf(tms * 0.0024f, 256), 0, 0);
+      g_P1 = plane(256, 128, 0.55, 0.42, 480, fmod(tms * 0.0024, 256), 0, 0);
       g_edge0 = edge0 << 2;
       g_ktex = g_vis_tex = sky_T1;
       g_kmask = g_vis_mask = 255;
@@ -1276,7 +1316,7 @@ inline void setupSky(int cond, float el, uint32_t tms, uint32_t frameMs) {
           LC[t] = c < 0.05f ? 0 : (uint8_t)((NG + std::min(7, (int)floorf(c * 8))) << 2);
         }
       }
-      g_P1 = plane(128, 128, 0.3f, 1.5f, 520, fmodf(tms * 0.0105f, 128), 0, 0.45f);
+      g_P1 = plane(128, 128, 0.3, 1.5, 520, fmod(tms * 0.0105, 128), 0, 0.45);
       g_edge0 = -1;
       g_ktex = g_vis_tex = sky_T2;
       g_kmask = g_vis_mask = 127;
@@ -1302,10 +1342,10 @@ inline void setupSky(int cond, float el, uint32_t tms, uint32_t frameMs) {
       setSkyRows([&](float, int y) { return mix({float(SKYR[y]), float(SKYG[y]), float(SKYB[y])}, fogC, 0.25f); });
       L.n = 16;
       for (int k = 0; k < 16; k++) setLevel(L, k, fogC, (k - 7.5f) * 0.05f, 0, 0);
-      setRows(ROWA, [](float t, int) { return 256 * (0.34f + 0.6f * powf(t, 1.25f)); });
     }
-    g_P1 = plane(128, 128, 0.45f, 0.30f, 520, fmodf(tms * 0.0016f, 128), 0, 0);
-    g_P2 = plane(128, 128, 0.7f, 0.45f, 520, 40 - fmodf(tms * 0.0011f, 128), 17, 0);
+    if (g_kind_fresh) setRows(ROWA, [](float t, int) { return 256 * (0.34f + 0.6f * powf(t, 1.25f)); });
+    g_P1 = plane(128, 128, 0.45, 0.30, 520, fmod(tms * 0.0016, 128), 0, 0);
+    g_P2 = plane(128, 128, 0.7, 0.45, 520, 40 - fmod(tms * 0.0011, 128), 17, 0);
     g_kernel = kFogRow;
     if (sunUp) {
       g_sun.up = true;
@@ -1328,9 +1368,9 @@ inline void setupSky(int cond, float el, uint32_t tms, uint32_t frameMs) {
       // 256 * (0.15 + 0.7 * t^2.2 * (0.85 + 0.15 * sin)): the t^2.2 factor is cached per
       // row, the sine once per frame (same operations and order as before).
       float *hzp = g_fun.sky.hzp;
-      if (fresh)
+      if (g_kind_fresh)
         for (int y = 0; y < H; y++) hzp[y] = 0.7f * powf(float(y) / (H - 1), 2.2f);
-      const float sw = 0.85f + 0.15f * sinf(tms * 0.0011f);
+      const float sw = 0.85f + 0.15f * sinf((float)fmod(tms * 0.0011, 2 * M_PI));
       for (int y = 0; y < H; y++) HAZE[y] = (int16_t)std::lround(256 * (0.15f + hzp[y] * sw));
     } else if (fresh) {
       setRows(HAZE, [&](float t, int) { return 256 * 0.55f * t * t; });
@@ -1345,8 +1385,8 @@ inline void setupSky(int cond, float el, uint32_t tms, uint32_t frameMs) {
           LS[(a << 4) | b] = (uint8_t)(clampi((int)std::lround(up + (10.5f + (b - thL) * 0.3f - up) * s * 0.85f), 0, 15) << 2);
         }
     }
-    g_P1 = plane(256, 128, 0.42f, 0.36f, 480, fmodf(tms * 0.001f * ovc.v1, 256), 0, 0);
-    g_P2 = plane(128, 128, 0.5f, 0.42f, 480, fmodf(fmodf(tms * 0.001f * ovc.v2, 128) + 128, 128), 31, 0);
+    g_P1 = plane(256, 128, 0.42, 0.36, 480, fmod(tms * 0.001 * ovc.v1, 256), 0, 0);
+    g_P2 = plane(128, 128, 0.5, 0.42, 480, fmod(fmod(tms * 0.001 * ovc.v2, 128) + 128, 128), 31, 0);
     g_kernel = kStratusRow;
     if (cond == COND_SNOWY) {
       Col c = overcastCol(hexc(0xf6f9fc), el, K);
@@ -1378,7 +1418,6 @@ inline void setupSky(int cond, float el, uint32_t tms, uint32_t frameMs) {
         makeBolt((int)fs.seed);
         g_sp.bolt = true;
         g_sp.bolt_amt = fs.amt;
-        g_flash_active = true;
       }
     }
   } else {  // rain family: one cloud layer + streak tile
@@ -1415,9 +1454,9 @@ inline void setupSky(int cond, float el, uint32_t tms, uint32_t frameMs) {
       for (int v = 0; v < 256; v++) RMAP[v] = v == 0 || (v & 0xFE) < thr ? 0 : (uint8_t)(((v & 1) ? 8 : 16) << 2);
     }
     const int frame = (int)(tms / 125);  // rain tile phase steps with time, decorrelated per frame
-    g_roy = ((int)(tms * 0.36f) + frame * 13) & 63;
-    g_rox = ((int)(tms * 0.09f)) & 127;
-    g_P1 = plane(256, 128, 0.4f, 0.34f, 480, fmodf(tms * 0.0018f, 256), 0, 0);
+    g_roy = ((int)(tms * 0.36) + frame * 13) & 63;
+    g_rox = ((int)(tms * 0.09)) & 127;
+    g_P1 = plane(256, 128, 0.4, 0.34, 480, fmod(tms * 0.0018, 256), 0, 0);
     g_kernel = kRainRow;
     if (cond == COND_SNOWY_RAINY) {
       g_snow = SnowSpec{40, mix(cl, {255, 255, 255}, 0.7f), false};
@@ -1433,7 +1472,6 @@ inline void setupSky(int cond, float el, uint32_t tms, uint32_t frameMs) {
         makeBolt((int)fs.seed);
         g_sp.bolt = true;
         g_sp.bolt_amt = fs.amt;
-        g_flash_active = true;
       }
     }
   }
@@ -1482,7 +1520,6 @@ inline void bootConsts() {
       if (p > 0 && w >= 15 - p) lv = (w == 15 && p == 3) ? 14 : 8 + std::min(3, p + w - 13);
       LW_OCEAN[w | (p << 4)] = (uint8_t)(lv << 2);
     }
-  if (!g_flakes_built) buildFlakes();
 }
 
 /* --- 2-1 Aurora --- */
@@ -1507,6 +1544,7 @@ inline void auroraRow(uint16_t *row, int y) {
   const int32_t hue = (hrgb[0] << 16) | (hrgb[1] << 8) | hrgb[2];
   if (hue != g_aur_hue) {
     g_aur_hue = hue;
+    g_pc_L = nullptr;  // the level colours change
     const Col hc = {float(hrgb[0]), float(hrgb[1]), float(hrgb[2])};
     for (int k = 1; k <= 16; k++) {
       const float wt = g_fun.aurora.wt[k];
@@ -1585,12 +1623,17 @@ inline void setupAurora(uint32_t tms, bool fresh) {
       g_fun.aurora.AURH[y][2] = (uint8_t)clampi((int)std::lround(c.b), 0, 255);
     }
   }
-  const float t = (float)tms;
+  // The time terms reduced to their period in double (a float of millis() loses them
+  // within days); the sine phases shifted by whole turns so every argument is >= 1.
+  constexpr double TAU = 2 * M_PI;
+  const float p1 = (float)(fmod(tms * 0.00032, TAU) + TAU), p2 = (float)(TAU - fmod(tms * 0.00055, TAU));
+  const float p3 = (float)(fmod(tms * 0.0011, TAU) + TAU), p4 = (float)(2 * TAU - fmod(tms * 0.00025, TAU));
+  const float pf = (float)fmod(tms * 0.009, 128), ps = (float)fmod(tms * 0.004, 128);
   for (int x = 0; x < 240; x++) {
-    const float a1 = x * 0.021f + t * 0.00032f, a2 = x * 0.053f - t * 0.00055f + 1.3f, a3 = x * 0.13f + t * 0.0011f;
-    const float a4 = x * 0.017f - t * 0.00025f + 0.6f;
-    const int tf = sky_T2[37 * 128 + ((int)floorf(x * 1.35f + t * 0.009f) & 127)];
-    const int ts = sky_T2[90 * 128 + ((int)floorf(x * 0.37f - t * 0.004f) & 127)];
+    const float a1 = x * 0.021f + p1, a2 = x * 0.053f + p2 + 1.3f, a3 = x * 0.13f + p3;
+    const float a4 = x * 0.017f + p4 + 0.6f;
+    const int tf = sky_T2[37 * 128 + ((int)floorf(x * 1.35f + pf) & 127)];
+    const int ts = sky_T2[90 * 128 + ((int)floorf(x * 0.37f - ps) & 127)];
     // top = 96 + 18 s1 + 10 s2 + 4 s3 and ray = 15 A C (0.7 + 0.3 s4) in integers (see
     // sinQ30): the float expressions below differ from these by < 3e-5, the margin
     // is 2^-10.
@@ -1600,9 +1643,13 @@ inline void setupAurora(uint32_t tms, bool fresh) {
       top = roundQ30(((int64_t)96 << 30) + 18 * (int64_t)q1 + 10 * (int64_t)q2 + 4 * (int64_t)q3, 1 << 20);
     if (top < 0) top = std::lround(96 + 18 * sinf(a1) + 10 * sinf(a2) + 4 * sinf(a3));
     if (sinQ30(a4, q4)) {
-      const int64_t A = ((int64_t)(510 + 3 * tf) << 30) / 1275;                       // 0.4 + 0.6 fine
-      const int64_t C = std::min((int64_t)1 << 30, ((int64_t)(2295 + 18 * ts) << 30) / 5100);  // clamp(0.45 + 0.9 slow)
-      const int64_t E = (((int64_t)7 << 30) + 3 * (int64_t)q4) / 10;                   // 0.4 + 0.6 env
+      // (n << 30) / d in 32-bit maths: 2^30 = 1275 * 842150 + 574 = 5100 * 210537 + 3124,
+      // 7 * 2^30 = 10 * 751619276 + 8 (E = (7 * 2^30 + 3 q4) / 10, q4 = 10 qk + qm)
+      const uint32_t na = 510 + 3 * tf, nc = 2295 + 18 * ts;
+      const int32_t qk = q4 / 10, qm = q4 % 10;
+      const int64_t A = na * 842150u + na * 574u / 1275;                                 // 0.4 + 0.6 fine
+      const int64_t C = std::min<uint32_t>(1u << 30, nc * 210537u + nc * 3124u / 5100);   // clamp(0.45 + 0.9 slow)
+      const int64_t E = 751619276 + 3 * qk + (3 * qm + 28) / 10 - 2;                     // 0.4 + 0.6 env
       ray = roundQ30(15 * ((((A * C) >> 30) * E) >> 30), 1 << 20);
     }
     if (ray < 0) {
@@ -1622,10 +1669,11 @@ inline void setupAurora(uint32_t tms, bool fresh) {
 
 /* --- 2-2 Synthwave --- */
 
-inline float g_sw_scroll, g_sw_zph;
+inline float g_sw_scroll, g_sw_zph;  // band scroll mod 11, grid phase mod 1 (setupSynth)
 
 inline void synthRow(uint16_t *row, int y) {
   const int HY = 140, CX = 120, CY = 102;
+  g_pc_L = nullptr;  // both halves change their levels on every row
   if (y < HY) {
     LevelSet &L = LV_A;
     const float top = (y - (CY - 46)) / (2 * 46.0f);
@@ -1668,7 +1716,12 @@ inline void synthRow(uint16_t *row, int y) {
     const float du = Z / 22;
     const int cls = du > 0.4f ? 3 : du > 0.2f ? 2 : du > 0.1f ? 1 : 0;
     const int vl = cls * 64;
-    int32_t u = (int32_t)std::lround(((-120 * du) + 0.5 + 64) * 65536);
+    // lround(((-120 * du) + 0.5 + 64) * 65536) without double maths: u16 below is exact
+    // (a float times 2^16), and so are its whole part n and fraction fr
+    const float u16 = -120 * du * 65536.0f;
+    const int32_t n = (int32_t)floorf(u16), m = n + 4227072;  // + 64.5 * 65536
+    const float fr = u16 - n;
+    int32_t u = m + (fr > 0.5f || (fr == 0.5f && m >= 0));
     const int32_t duf = (int32_t)std::lround(du * 65536);
     for (int x = 0; x < W; x++) {
       int lv = sky_SW_VL[vl + ((u >> 10) & 63)];
@@ -1682,7 +1735,7 @@ inline void setupSynth(uint32_t tms, bool fresh) {
   LevelSet &LA = LV_A, &LB = LV_B;
   g_sp = SpriteFlags{};
   FR.fla = 0;
-  const int HY = 140, CY = 102, R = 46;
+  const int HY = 140, R = 46;
   // synthRow sets LV_A levels 10/11, LV_B Hw and HAZE[140..239] itself on every row
   if (fresh) {
     std::memset(HAZE, 0, sizeof(HAZE));
@@ -1721,8 +1774,8 @@ inline void setupSynth(uint32_t tms, bool fresh) {
   FR.hc[0] = 0x6a;
   FR.hc[1] = 0x1c;
   FR.hc[2] = 0x5a;
-  g_sw_scroll = tms * 0.0045f;
-  g_sw_zph = tms * 0.0011f;
+  g_sw_scroll = (float)fmod(tms * 0.0045, 11);  // only (yy + scroll) mod 11 and the
+  g_sw_zph = (float)fmod(tms * 0.0011, 1);      // fraction of Z + zph are used
   g_L = &LA;
   g_kernel = synthRow;
   g_sp.stars = true;
@@ -1732,12 +1785,13 @@ inline void setupSynth(uint32_t tms, bool fresh) {
 
 /* --- 2-3 Starfield --- */
 
+inline int32_t g_sf_u;  // nebula u offset (setupStarfield)
 inline void starfieldRow(uint16_t *row, int y) {
   LevelSet &L = *g_L;
   rowPal(y, L);
   const int r = ((((int)floorf(y * 0.42f)) + 9) & 127) << 7;
   const int du = 108;
-  int32_t u = (int32_t)std::lround(g_P1.ox * 256);
+  int32_t u = g_sf_u;
   for (int x = 0; x < W; x++) {
     row[x] = PAL[((sky_T2[r + ((u >> 8) & 127)] >> 4) << 2) | (x & 3)];
     u += du;
@@ -1762,7 +1816,8 @@ inline void setupStarfield(uint32_t tms, bool fresh) {
       setLevel(L, k, C_(0x4a2a74), e * e * 0.42f, 0.9f, 0);
     }
   }
-  g_P1 = plane(128, 128, 0.42f, 0.42f, 100000, fmodf(tms * 0.0009f, 128), 9, 0);
+  g_sf_u = (int32_t)floor(fmod(tms * 0.0009, 128) * 256 + 0.5);
+  for (int l = 0; l < 3; l++) g_plx_off[l] = (float)fmod(tms * (l == 0 ? 1.3 : l == 1 ? 3.2 : 7.0) / 1000, 256);
   g_kernel = starfieldRow;
   g_sp.parallax = true;
 }
@@ -1801,7 +1856,7 @@ inline void setupCandy(uint32_t tms, bool fresh) {
       if (s < 4) return mix(scl(c, 1.08f), scl(c, 0.8f), s / 3.0f);
       return mix(scl(c, 0.8f), scl(nx, 0.8f), (s - 3) / 5.0f);
     });
-  g_candy_off = (int)floorf(tms * 0.007f);
+  g_candy_off = (int)(tms * 0.007);
   g_kernel = candyRow;
 }
 
@@ -1826,7 +1881,8 @@ inline void setupPlasma(uint32_t tms, bool fresh) {
   if (fresh)
     buildFramePal(64, [&](int k) {
       const float f = k / 64.0f * 6;
-      const int i = (int)floorf(f), t = f - i;
+      const int i = (int)floorf(f);
+      const float t = f - i;
       const float s = t * t * (3 - 2 * t);
       return scl(mix(KEYS6[i % 6], KEYS6[(i + 1) % 6], s), 0.9f);
     });
@@ -1845,7 +1901,7 @@ inline void lavaRow(uint16_t *row, int y) {
   rowPal(y, L);
   for (int i = 0; i < 6; i++) {
     if (y < g_fun.lava.ya[i] || y > g_fun.lava.yb[i]) continue;  // gy < 3 there
-    const float gy = lroundExpNeg(256, powf((y - g_fun.lava.cy[i]) / (g_fun.lava.sg[i] * 1.3f), 2.0f));
+    const long gy = lroundExpNeg(256, powf((y - g_fun.lava.cy[i]) / (g_fun.lava.sg[i] * 1.3f), 2.0f));
     if (gy < 3) continue;
     const uint32_t gyi = (uint32_t)gy;
     const uint8_t *g = &g_fun.lava.GXB[i * 240];
@@ -1894,12 +1950,14 @@ inline void setupLava(uint32_t tms, bool fresh) {
     // held another background's data until now
     std::memset(g_fun.lava.ACC, 0, sizeof(g_fun.lava.ACC));
   }
-  const float t = tms / 1000.0f;
+  const double t = tms / 1000.0;
+  constexpr double TAU = 2 * M_PI;
   for (int i = 0; i < 6; i++) {
     const float bx = sky_BLOBS[i][0], ph = sky_BLOBS[i][1], s = sky_BLOBS[i][2], per = sky_BLOBS[i][3],
                 ph2 = sky_BLOBS[i][4];
-    const float cx = bx + 16 * sinf(t / per * 2.7f + ph2);
-    g_fun.lava.cy[i] = 120 + 92 * sinf(t / per * 2 * 3.14159265f / 3 + ph);
+    // sine arguments reduced to one turn in double (a float of millis() loses them within days)
+    const float cx = bx + 16 * sinf((float)fmod(t / per * 2.7 + ph2, TAU));
+    g_fun.lava.cy[i] = 120 + 92 * sinf((float)fmod(t / per * TAU / 3 + ph, TAU));
     g_fun.lava.sg[i] = s;
     // Columns more than 2.6 s from cx are 0 (255 e^-6.76 < 0.3), rows more than
     // 2.2 * 1.3 s from cy give gy < 3 (256 e^-4.84 < 2.1): skip their exp.
@@ -2011,9 +2069,9 @@ inline void setupOcean(uint32_t tms, bool fresh) {
     for (int k = 0; k < 4; k++) setLevel(LB, 8 + k, mix(C_(0xe7875e), C_(0xffc78a), k / 3.0f), 0.55f + 0.15f * k, 0.2f, 0);
     for (int k = 0; k < 4; k++) setLevel(LB, 12 + k, mix(C_(0xffd9a0), C_(0xfff4dc), k / 3.0f), 0.8f + 0.06f * k, 0, 0);
   }
-  g_P1 = plane(128, 128, 0.34f, 0.5f, 400, fmodf(tms * 0.0012f, 128), 0, 0.15f);
-  g_ocean_wox = fmodf(tms * 0.0016f, 128);
-  g_ocean_woy = -(tms * 0.0032f);
+  g_P1 = plane(128, 128, 0.34, 0.5, 400, fmod(tms * 0.0012, 128), 0, 0.15);
+  g_ocean_wox = (float)fmod(tms * 0.0016, 128);
+  g_ocean_woy = -(float)fmod(tms * 0.0032, 128);  // only its texture row mod 128 is used
   g_L = &LA;
   g_kernel = oceanRow;
 }
@@ -2083,8 +2141,10 @@ inline void setupBokeh(uint32_t tms, bool fresh) {
     const int hue = (int)sky_DISCS[i][3], cls = (int)sky_DISCS[i][4];
     const float vy = sky_DISCS[i][5], ph = sky_DISCS[i][6], w = sky_DISCS[i][7];
     const float span = 240 + 2 * r;
-    const float yf = fmodf(fmodf(by - tms * vy / 1000.0f, span) + span, span) - r;
-    g_bkd[i] = {(int)std::lround(bx + 14 * sinf(tms * w + ph)), (int)std::lround(yf), (uint8_t)r,
+    // time terms reduced in double (a float of millis() loses them within days)
+    const float yf = (float)fmod(fmod(by - tms * (double)vy / 1000, span) + span, span) - r;
+    const float sn = sinf((float)fmod(tms * (double)w + ph, 2 * M_PI));
+    g_bkd[i] = {(int)std::lround(bx + 14 * sn), (int)std::lround(yf), (uint8_t)r,
                 (uint8_t)(hue * 4 + 1), cls * 256, (int)std::lround(65536.0f / float(r * r))};
   }
   g_kernel = bokehRow;
@@ -2134,6 +2194,7 @@ inline void trackRowAvg(uint16_t *row, int y) {
 inline void begin(int cond, float el, uint32_t tms, uint32_t frameMs) {
   impl::bootConsts();
   impl::g_tms = tms;
+  impl::g_pc_L = nullptr;
   impl::setupSky(cond, el, tms, frameMs);
   impl::g_strip_next = 0;
 }
@@ -2141,6 +2202,7 @@ inline void begin(int cond, float el, uint32_t tms, uint32_t frameMs) {
 inline void begin_fun(int fun, uint32_t tms) {
   impl::bootConsts();
   impl::g_tms = tms;
+  impl::g_pc_L = nullptr;
   impl::setupFun(fun, tms);
   impl::g_strip_next = 0;
 }
@@ -2186,15 +2248,6 @@ inline void render_row_except(uint16_t *buf, int y, int x0, int x1) {
   impl::trackRowAvg(buf, y);
 }
 
-// Convenience: render a whole strip (y0..y0+59) and push it to the display.
-inline void render_strip_push(esphome::display::Display &it, int y0) {
-  static uint16_t row[240];
-  for (int y = y0; y < y0 + impl::STRIP && y < impl::H; y++) {
-    render_row(row, y);
-    it.draw_pixels_at(0, y, 240, 1, (const uint8_t *)row, esphome::display::COLOR_BITNESS_565, true);
-  }
-}
-
 // Background colour at row y (for blending ESPHome font glyphs against the
 // background, which only supports a fixed background colour per print call).
 inline void text_bg(int y, uint8_t &r, uint8_t &g, uint8_t &b) {
@@ -2203,8 +2256,5 @@ inline void text_bg(int y, uint8_t &r, uint8_t &g, uint8_t &b) {
   g = impl::ROWAVG[y][1];
   b = impl::ROWAVG[y][2];
 }
-
-// True when the current frame is a lightning flash frame.
-inline bool flash_active() { return impl::g_flash_active; }
 
 }  // namespace sky
