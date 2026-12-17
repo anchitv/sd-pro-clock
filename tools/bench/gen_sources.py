@@ -12,14 +12,17 @@ applies when it writes the lambdas into main.cpp):
   * one marker is added: `bench_mark(bench::MARK_TEXT);` right after the closing
     brace of the page's row loop (`for (int y = y0; y < y0 + 60; y++) {`), so
     everything before it (strip setup + rows) counts as "rows" and everything
-    after it (the it.print calls) as "text". A page without such a loop (the
-    analog page: analog::render does everything) is counted as one "render".
-The PERF-DIAG hooks (perf::Scope / perf::now_us / perf::f_*) are left in place
-and compiled against no-op stubs in bench_main.cpp.
+    after it (the once-per-frame text formatting and the it.print calls) as
+    "text". A page without such a loop (the analog page: analog::render does
+    everything) is counted as one "render".
+The display's `auto_clear_enabled:` (ESPHome default true) becomes
+BENCH_AUTO_CLEAR, so the bench clears the strips only when the device does.
 
 Fonts come from main.cpp because ESPHome rasterises the gfonts glyphs at
 compile time: after changing a font in the yaml, run `esphome compile` (or at
-least `esphome compile --only-generate`) so main.cpp has the new tables.
+least `esphome compile --only-generate`) so main.cpp has the new tables. A
+main.cpp older than the yaml, or whose font bpp differ from the yaml's, gives a
+warning (the bench then measures the old fonts).
 """
 import os
 import re
@@ -98,12 +101,50 @@ def gen_pages(yaml_path, out_path, known_ids):
         out.append("}")
         out.append("")
     out.append("#define BENCH_PAGE_HAS_TEXT_MARK { %s }" % ", ".join("1" if h else "0" for _, h in info))
+    auto_clear = yaml_auto_clear(lines)
+    out.append("#define BENCH_AUTO_CLEAR %s  // display: auto_clear_enabled" % ("true" if auto_clear else "false"))
     unknown = sorted(used - known_ids)
     if unknown:
         die("the page lambdas use ids the bench has no stub for: %s "
             "(add them to bench_main.cpp / gen_sources.py)" % ", ".join(unknown))
     open(out_path, "w").write("\n".join(out) + "\n")
-    return info, used
+    return info, used, auto_clear
+
+
+def yaml_auto_clear(lines):
+    """The display's auto_clear_enabled (ESPHome's default: true)."""
+    for ln in lines:
+        m = re.match(r"^\s+auto_clear_enabled:\s*(\w+)", ln)
+        if m:
+            v = m.group(1).lower()
+            if v not in ("true", "false", "yes", "no", "on", "off"):
+                die("auto_clear_enabled: %s not understood" % v)
+            return v in ("true", "yes", "on")
+    return True
+
+
+def yaml_font_bpp(yaml_path):
+    """{font id: bpp} from the yaml's font: list (ESPHome's default bpp: 1)."""
+    lines = open(yaml_path, encoding="utf-8").read().split("\n")
+    out = {}
+    in_font = False
+    cur = None
+    for ln in lines:
+        if re.match(r"^\S", ln):
+            in_font = ln.startswith("font:")
+            continue
+        if not in_font:
+            continue
+        if re.match(r"^\s*-\s", ln):
+            cur = None
+        m = re.match(r"^\s*(?:-\s*)?id:\s*(\w+)", ln)
+        if m:
+            cur = m.group(1)
+            out.setdefault(cur, 1)
+        m = re.match(r"^\s*(?:-\s*)?bpp:\s*(\d+)", ln)
+        if m and cur:
+            out[cur] = int(m.group(1))
+    return out
 
 
 def gen_fonts(main_cpp, out_path):
@@ -142,18 +183,26 @@ def main():
     proj, outdir = sys.argv[1], sys.argv[2]
     yaml_path = os.path.join(proj, "sd-pro-clock.yaml")
     main_cpp = os.path.join(proj, ".esphome/build/sd-pro-clock/src/main.cpp")
+    rel = os.path.relpath(main_cpp, proj)
     if os.path.getmtime(main_cpp) + 1 < os.path.getmtime(yaml_path):
-        sys.stderr.write("gen_sources: note: main.cpp is older than the yaml; font tables come from main.cpp "
-                         "(re-run `esphome compile` if the fonts changed)\n")
+        sys.stderr.write("gen_sources: WARNING: %s is older than sd-pro-clock.yaml; the glyph tables come from it, "
+                         "so the fonts may be stale (run `esphome compile` to refresh them)\n" % rel)
     fonts, colors = gen_fonts(main_cpp, os.path.join(outdir, "gen_fonts.inc"))
-    stub_ids = {"w_humidity", "w_cond"}  # sensor stubs defined in bench_main.cpp
+    want = yaml_font_bpp(yaml_path)
+    stale = ["%s (yaml %d bpp, %s %d bpp)" % (f, want[f], os.path.basename(main_cpp), b)
+             for f, _, b in fonts if f in want and want[f] != b]
+    if stale:
+        sys.stderr.write("gen_sources: WARNING: fonts may be stale, %s does not match the yaml: %s\n"
+                         % (rel, ", ".join(stale)))
+    stub_ids = {"w_cond"}  # sensor stubs defined in bench_main.cpp
     known = {f for f, _, _ in fonts} | colors | stub_ids
-    info, used = gen_pages(yaml_path, os.path.join(outdir, "gen_pages.inc"), known)
+    info, used, auto_clear = gen_pages(yaml_path, os.path.join(outdir, "gen_pages.inc"), known)
     bpps = {}
     for f, n, b in fonts:
         bpps.setdefault(b, []).append(f)
     print("gen_sources: fonts by bpp: " + "; ".join("%d bpp: %s" % (b, " ".join(v)) for b, v in sorted(bpps.items())))
     print("gen_sources: pages: " + ", ".join("%s (%s)" % (p, "rows+text" if h else "single render") for p, h in info))
+    print("gen_sources: display auto_clear_enabled: %s" % ("true" if auto_clear else "false"))
 
 
 if __name__ == "__main__":
