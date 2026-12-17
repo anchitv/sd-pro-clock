@@ -38,10 +38,15 @@ see https://pictogrammers.com/docs/general/license/
 
 Roboto font
 -----------
-Not stored in this repository: ESPHome downloads it from Google Fonts at build
-time (the gfonts://Roboto entries in sd-pro-clock.yaml) and embeds the
-rasterised glyphs in the firmware.
+Files: previews/all-screens.html, previews/analog.html, previews/choices.html,
+previews/settings-page.html, previews/sky.html, previews/weather-icons.html
+(each embeds the same subset of the Roboto variable font, version 3.015, as a
+base64 WOFF2 web font)
+Firmware: ESPHome downloads Roboto from Google Fonts at build time (the
+gfonts://Roboto entries in sd-pro-clock.yaml) and embeds the rasterised glyphs
+in the firmware.
 Copyright 2011 The Roboto Project Authors (https://github.com/googlefonts/roboto-classic)
 Licence: SIL Open Font License 1.1 (https://openfontlicense.org), as declared by
 Google Fonts' metadata for Roboto (google/fonts, ofl/roboto/METADATA.pb, checked
-2026-12-17). Older Roboto releases were distributed under the Apache License 2.0.
+2026-12-17). Full licence text: LICENSES/OFL-1.1-Roboto.txt. Older Roboto
+releases were distributed under the Apache License 2.0.

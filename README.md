@@ -124,6 +124,7 @@ geekmagic-hacs, add the device with the host string
 ## Licence
 
 Apache License 2.0; see [LICENSE](LICENSE). Third-party components
-keep their own licences; see [NOTICE](NOTICE). Firmware binaries
+keep their own licences; see [NOTICE](NOTICE) and the licence
+texts in [LICENSES](LICENSES). Firmware binaries
 built with ESPHome also contain ESPHome's C++ runtime, which is
 licensed under the GNU GPL v3.
