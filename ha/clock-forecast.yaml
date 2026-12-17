@@ -4,8 +4,8 @@
 # Creates ONE entity: sensor.sd_clock_forecast ("Clock forecast"), a
 # trigger-based template sensor that
 #
-#   - every 30 minutes (at :00 and :30), and once right after Home Assistant
-#     starts,
+#   - every 30 minutes (at :00 and :30), one minute after Home Assistant
+#     starts, and when the weather entity becomes available again,
 #   - calls weather.get_forecasts (type: daily and type: hourly) for the
 #     weather entity configured below,
 #   - stores the results as two STRING attributes:
@@ -19,6 +19,12 @@
 # Field rules (the clock's C++ parser depends on them — keep them stable):
 #   - datetime: "YYYY-MM-DD HH:MM:SS" in your Home Assistant local time (the
 #     forecast entry's own timestamp, converted to local time; <= 24 chars).
+#     Daily rows too: their day is the timestamp's date in HA's local time
+#     zone — what HA's own weather card shows. (The literal date part would be
+#     wrong east of Greenwich, where providers stamp local midnight in UTC:
+#     "...-16T13:00:00+00:00" is the 17th in Sydney. The converse — a provider
+#     stamping UTC midnight, seen west of Greenwich — shows the previous day,
+#     as it does on HA's weather card.)
 #   - condition: the weather condition string EXACTLY as Home Assistant
 #     returns it (e.g. partlycloudy, clear-night) — the clock maps it to
 #     icons/sky.
@@ -27,9 +33,11 @@
 #     provide, or provides as null, stays EMPTY between the semicolons
 #     ("hidden, not faked"). Empty fields are NEVER dropped: rows are
 #     positional, so every row keeps all of its fields.
-#   - both attributes are ALWAYS present; they are empty strings when there is
-#     no forecast data (e.g. the weather entity is unavailable — the fetch
-#     then fails quietly and is retried at the next 30-minute tick).
+#   - both attributes are ALWAYS present (empty strings until the first
+#     successful fetch). A fetch that fails or returns no entries (e.g. the
+#     weather entity is unavailable) KEEPS the previous attribute value and is
+#     retried at the next trigger; the clock hides the forecast anyway while
+#     the weather entity is unavailable.
 #
 # The clock firmware (sd-pro-clock.yaml) reads these two attributes through
 # the ESPHome homeassistant text_sensor platform (fc_daily / fc_hourly).
@@ -55,18 +63,37 @@ template:
   # ---------------------------------------------------------------------------
   # >>> The ONE line most owners need to change: your weather entity. <<<
   # (e.g. weather.forecast_home, weather.met_no, weather.openweathermap, ...)
+  # KEEP IN STEP with the `weather_entity` substitution in the clock firmware
+  # (sd-pro-clock.yaml): the clock reads the current weather from that entity
+  # and the forecast rows from this sensor. The two files live in different
+  # systems (Home Assistant / ESPHome), so nothing checks that they match.
+  # The entity id is also repeated in the weather-entity state trigger below.
   # ---------------------------------------------------------------------------
   - variables:
       fc_weather_entity: weather.forecast_home
 
-    # Refresh every 30 minutes, and once right after Home Assistant starts.
+    # Refresh every 30 minutes; after Home Assistant starts (delayed below,
+    # the weather integration may not be ready yet); and when the weather
+    # entity becomes available again (integration reload, HA start).
     triggers:
       - trigger: time_pattern
         minutes: "/30"
       - trigger: homeassistant
         event: start
+        id: ha_start
+      - trigger: state
+        entity_id: weather.forecast_home   # = fc_weather_entity (triggers can't use the variable)
+        from: "unavailable"
 
+    # Every fetch failure keeps the previous attributes (see the attribute
+    # templates: an unusable response renders this.attributes' old value).
     actions:
+      # After an HA start the weather integration may still be loading: wait
+      # a minute before the fetch (the state trigger above covers a slower
+      # integration).
+      - if: "{{ trigger.id == 'ha_start' }}"
+        then:
+          - delay: "00:01:00"
       # Fetch the daily forecast. continue_on_error: when the weather entity
       # is unavailable (or does not support this forecast type) the fetch
       # fails, but the sensor still re-renders — with empty attributes — and
@@ -116,7 +143,10 @@ template:
         #   rain_probability <- precipitation_probability
         #   rain_mm          <- precipitation
         # Rows with an unusable datetime, or dated before today, are skipped;
-        # entries are kept in the order the weather entity returns them.
+        # entries are kept in the order the weather entity returns them. The
+        # date is the timestamp's date in HA's local time zone (as_local, see
+        # the field rules above). No entries (failed fetch): the previous
+        # value stays.
         # ---------------------------------------------------------------------
         attributes:
           daily: >-
@@ -135,13 +165,17 @@ template:
             {%- endif -%}
             {%- endif -%}
             {%- endfor -%}
+            {%- if raw | length == 0 and this is defined and this.attributes is defined -%}
+            {{ this.attributes.get("daily", "") }}
+            {%- else -%}
             {{ ns.rows | join("|") }}
+            {%- endif -%}
           # ---------------------------------------------------------------------
           # hourly: up to 8 rows (the next 8 hours, starting at the current
           # hour) joined with "|":  datetime;condition;temp
           # (temp <- temperature). Rows before the current hour, or with an
           # unusable datetime, are skipped; entries are kept in the order
-          # returned.
+          # returned. No entries (failed fetch): the previous value stays.
           # ---------------------------------------------------------------------
           hourly: >-
             {%- macro fc_dt(ts) -%}{{ ts | timestamp_custom("%Y-%m-%d %H:%M:%S", true, "") }}{%- endmacro -%}
@@ -159,4 +193,8 @@ template:
             {%- endif -%}
             {%- endif -%}
             {%- endfor -%}
+            {%- if raw | length == 0 and this is defined and this.attributes is defined -%}
+            {{ this.attributes.get("hourly", "") }}
+            {%- else -%}
             {{ ns.rows | join("|") }}
+            {%- endif -%}
