@@ -85,6 +85,15 @@ To regenerate a file, run its generator (each file's header names it):
 `python3 tools/gen_icons.py`, `node tools/gen_sky_tables.js`,
 `python3 tools/ptable_to_header.py <partition-table.bin> repartition/new_ptable.h`.
 
+## Development
+
+Run `pre-commit install` once per clone (pre-commit from e.g.
+`uv tool install pre-commit`): the hook scans staged changes for secrets with
+gitleaks before each commit. CI (`.github/workflows/ci.yml`, on pull requests
+and pushes to `main`) runs `tools/run_tests.sh`, `tools/check_generated.sh`,
+`esphome config` on both YAML files (with `secrets.example.yaml`) and gitleaks
+over the new commits.
+
 ## Frame-cost bench
 
 `tools/bench/run.sh` compiles the page lambdas and clock headers with the

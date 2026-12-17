@@ -71,6 +71,8 @@ if [ -n "$CXX_KIND" ]; then
   printf 'int main(int c, char **) { return c - 1; }\n' > "$TMP/probe.cpp"
   if "${CXX[@]}" -fsanitize=undefined "$TMP/probe.cpp" -o "$TMP/probe" >/dev/null 2>&1 && "$TMP/probe"; then
     SAN=(-fsanitize=undefined)
+    # g++'s null sanitizers stop it folding `&obj == nullptr` in static_asserts
+    [ "$CXX_KIND" = gcc ] && SAN+=("-fno-sanitize=null,nonnull-attribute,returns-nonnull-attribute")
   fi
 fi
 
