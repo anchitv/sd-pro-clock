@@ -1,0 +1,6 @@
+# Generated files: regenerate with the tools named in README.md and
+# check with tools/check_generated.sh.
+web/web_page.h linguist-generated=true
+icons_data.h linguist-generated=true
+sky_tables.h linguist-generated=true
+repartition/new_ptable.h linguist-generated=true
