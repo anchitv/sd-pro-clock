@@ -70,20 +70,12 @@
 
 #include "geekdisp.h"
 
-// webui_logic.h sits next to this file in the project root. ESPHome copies
-// THIS file into .esphome/build/<name>/src/ at build time but does not copy
-// unlisted headers, and the project root is not on the include path — so from
-// the build copy we reach the original four directories up
-// (.esphome/build/<name>/src -> <config>). If webui_logic.h is ever added to
-// the yaml includes:, the direct include wins.
-#if __has_include("webui_logic.h")
+// webui_logic.h sits next to this file (components/sd_pro_clock/, copied as a
+// whole into the build).
 #include "webui_logic.h"
-#else
-#include "../../../../webui_logic.h"
-#endif
 
 // The generated page header (task 6: tools/gen_web_page.py web/index.html ->
-// web/web_page.h, then listed in the yaml includes). Until it exists, GET /
+// components/sd_pro_clock/web_page.h). Until it exists, GET /
 // answers 503 page_not_built. It defines namespace webui { PAGE_DEFLATED,
 // PAGE_DEFLATED_LEN } — the same namespace this file continues below.
 #if __has_include("web_page.h")
@@ -684,7 +676,7 @@ inline bool apply_settings_leaves(const SettingsLeaves &lv, std::vector<std::str
 // ---------------------------------------------------------------------------
 
 // GET / — the settings page: zlib-deflate stream straight from rodata in
-// <=512 B chunks (no RAM copy). Until task 6 generates web/web_page.h:
+// <=512 B chunks (no RAM copy). Until task 6 generates web_page.h:
 // 503 {"ok":false,"error":"page_not_built"}. No auth (the page has no secrets;
 // sign-in is client-side — plan D1). Revalidated on every load
 // (Cache-Control: no-cache) against PAGE_ETAG, the page hash web_page.h

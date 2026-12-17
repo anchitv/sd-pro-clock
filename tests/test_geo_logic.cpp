@@ -4,7 +4,7 @@
 // Pure logic, no ESPHome/IDF. Build and run it from the project root (this
 // host has no g++; zig's bundled clang is the compiler — `zig` is on PATH or
 // under ~/.cache/uv/archive-v0/*/ziglang/):
-//   zig c++ -std=gnu++20 -Wall -Wextra -fsanitize=undefined -I. \
+//   zig c++ -std=gnu++20 -Wall -Wextra -fsanitize=undefined -I. -Icomponents/sd_pro_clock \
 //       tests/test_geo_logic.cpp -o /tmp/tgl && /tmp/tgl
 // Add `-target x86-linux-musl -static` (drop -fsanitize) for a 32-bit build
 // (32-bit long and pointers, like the clock).

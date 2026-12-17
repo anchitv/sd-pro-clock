@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Rasterises the 14 weather icons (Material Design Icons, style 2) from the approved
-preview (previews/weather-icons.html) into icons_data.h: 4-bit anti-aliased alpha,
-sizes 28/32/40/48/64, one colour per condition (tinted at draw time by the firmware).
+preview (previews/weather-icons.html) into components/sd_pro_clock/icons_data.h:
+4-bit anti-aliased alpha, sizes 28/32/40/48/64, one colour per condition (tinted at
+draw time by the firmware).
 
 Pure stdlib. Run: python3 tools/gen_icons.py
 """
@@ -12,7 +13,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, 'previews', 'weather-icons.html')
-OUT = os.path.join(ROOT, 'icons_data.h')
+OUT = os.path.join(ROOT, 'components', 'sd_pro_clock', 'icons_data.h')
 PREVIEW = os.path.join(ROOT, 'tools', 'out', 'icons_preview.txt')
 
 SIZES = [28, 32, 40, 48, 64]

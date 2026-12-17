@@ -315,25 +315,26 @@ class MinifyTest(unittest.TestCase):
 
 
 class EmbeddedPageTest(unittest.TestCase):
-    """The committed web/web_page.h is web/index.html regenerated (minified),
-    the page's scripts parse, it is self-contained, the routes and JSON keys
-    it uses exist in the backend, and its frame-rate control offers exactly
-    the contract's fps values."""
+    """The committed components/sd_pro_clock/web_page.h is web/index.html
+    regenerated (minified), the page's scripts parse, it is self-contained,
+    the routes and JSON keys it uses exist in the backend, and its frame-rate
+    control offers exactly the contract's fps values."""
 
     def read(self, rel, mode="r"):
         with open(os.path.join(ROOT, rel), mode) as f:
             return f.read()
 
     def fps_options_from_logic(self):
-        m = re.search(r"kFpsOptions\[\]\s*=\s*\{([^}]*)\}", self.read("webui_logic.h"))
+        m = re.search(r"kFpsOptions\[\]\s*=\s*\{([^}]*)\}",
+                      self.read("components/sd_pro_clock/webui_logic.h"))
         self.assertIsNotNone(m, "kFpsOptions not found in webui_logic.h")
         return [int(v) for v in m.group(1).split(",")]
 
     def test_committed_header_matches_page(self):
-        header = self.read("web/web_page.h")
+        header = self.read("components/sd_pro_clock/web_page.h")
         blob = parse_header(header)
         self.assertEqual(zlib.decompress(blob), load_tool().minify(self.read("web/index.html", "rb")),
-                         "web/web_page.h is stale: run tools/gen_web_page.py")
+                         "components/sd_pro_clock/web_page.h is stale: run tools/gen_web_page.py")
         self.assertIn(f'PAGE_ETAG[] = "\\"{hashlib.sha256(blob).hexdigest()[:16]}\\""', header)
 
     @unittest.skipUnless(shutil.which("node"), "node not available")
@@ -353,12 +354,13 @@ class EmbeddedPageTest(unittest.TestCase):
         urls = set(re.findall(r"https?://[^\s\"'<>)]+", self.read("web/index.html")))
         self.assertEqual(urls - allowed, set())
 
-    @unittest.skipUnless(os.path.exists(os.path.join(ROOT, "webui.h")), "webui.h not present")
+    @unittest.skipUnless(os.path.exists(os.path.join(ROOT, "components", "sd_pro_clock", "webui.h")),
+                         "webui.h not present")
     def test_page_routes_and_keys_exist_in_backend(self):
         html = self.read("web/index.html")
-        backend = self.read("webui.h")
-        if os.path.exists(os.path.join(ROOT, "webui_logic.h")):
-            backend += self.read("webui_logic.h")
+        backend = self.read("components/sd_pro_clock/webui.h")
+        if os.path.exists(os.path.join(ROOT, "components", "sd_pro_clock", "webui_logic.h")):
+            backend += self.read("components/sd_pro_clock/webui_logic.h")
         routes = set(re.findall(r"'(/api/[a-z_/]+)'", html))
         self.assertGreaterEqual(len(routes), 15, routes)
         for route in sorted(routes):

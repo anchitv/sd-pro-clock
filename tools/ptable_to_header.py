@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Turn the ESP-IDF partition-table.bin built for partitions.csv into the
-header repartition/new_ptable.h that the one-shot repartition firmware embeds.
+header components/sd_pro_repartition/new_ptable.h that the one-shot
+repartition firmware embeds.
 
 Usage: ptable_to_header.py <partition-table.bin> <out.h>
 

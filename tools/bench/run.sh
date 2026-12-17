@@ -9,7 +9,8 @@
 # Every run rebuilds from the current project files:
 #   1. gen_sources.py: page lambdas from sd-pro-clock.yaml -> build/gen_pages.inc,
 #      glyph tables + colours from .esphome/build/sd-pro-clock/src/main.cpp -> build/gen_fonts.inc
-#   2. compiles src/*.cpp + the project headers (sky.h, icons.h, analog.h, clockface.h, ...)
+#   2. compiles src/*.cpp + the project headers (components/sd_pro_clock/: sky.h, icons.h,
+#      analog.h, clockface.h, ...)
 #      with the firmware's flags (ESP-IDF esp32c2: -march=rv32imc_zicsr_zifencei -Os ...)
 #      soft-float/libgcc resolve to the mask ROM like the firmware's (ESP-IDF's
 #      esp32c2.rom.rvfp.ld), the rest of libc/libgcc to a far "ROM" window (link.ld)
@@ -56,7 +57,7 @@ fi
 [ -f "$ROM_ELF" ] || die "ESP32-C2 ROM ELF not found ($ROM_ELF; set ROM_ELF=<esp32c2_rev*_rom.elf>)"
 UV="${UV:-$(command -v uv || echo "$HOME/.local/bin/uv")}"
 B="$HERE/build"
-SRC="$PROJ"
+SRC="$PROJ/components/sd_pro_clock"
 if [ "${BENCH_ANALOG_REF:-0}" = "1" ]; then
   B="$HERE/build-ref"
   # clockface.h includes "analog.h" from its own directory first, so an -I
@@ -65,7 +66,7 @@ if [ "${BENCH_ANALOG_REF:-0}" = "1" ]; then
   SRC="$B/proj"
   rm -rf "$SRC"
   mkdir -p "$SRC"
-  cp "$PROJ"/*.h "$SRC"/
+  cp "$PROJ"/components/sd_pro_clock/*.h "$SRC"/
   cp "$HERE/ref/analog.h" "$SRC/analog.h"
 fi
 mkdir -p "$B"

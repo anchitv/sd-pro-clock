@@ -30,10 +30,12 @@ cd "$ROOT" || exit 1
 # file name -> markers (same syntax as the in-file markers, one per line)
 table_entry() {
   case "$1" in
-    test_webui_logic.cpp) printf '%s\n' "RUN_TESTS_32BIT: also" ;;
-    test_repartition_logic.cpp) printf '%s\n' "RUN_TESTS_FLAGS: -Irepartition -Werror" ;;
+    test_webui_logic.cpp) printf '%s\n' "RUN_TESTS_FLAGS: -Icomponents/sd_pro_clock" "RUN_TESTS_32BIT: also" ;;
+    test_geo_logic.cpp) printf '%s\n' "RUN_TESTS_FLAGS: -Icomponents/sd_pro_clock" ;;
+    test_repartition_logic.cpp) printf '%s\n' "RUN_TESTS_FLAGS: -Icomponents/sd_pro_repartition -Werror" ;;
     test_clockface_logic.cpp)
-      printf '%s\n' "RUN_TESTS_FLAGS: -Itools/bench/src/stub" "RUN_TESTS_32BIT: only" "RUN_TESTS_CONSTEXPR: yes" ;;
+      printf '%s\n' "RUN_TESTS_FLAGS: -Icomponents/sd_pro_clock -Itools/bench/src/stub" "RUN_TESTS_32BIT: only" \
+        "RUN_TESTS_CONSTEXPR: yes" ;;
     test_geekdisp.cpp) printf '%s\n' "RUN_TESTS_32BIT: also" ;;  # flags + C sources: in the file
   esac
 }

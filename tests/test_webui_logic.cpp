@@ -5,7 +5,7 @@
 //   tools/run_tests.sh
 // or build and run it directly (this host has no g++; zig's bundled clang is
 // the compiler — `zig` is on PATH or under ~/.cache/uv/archive-v0/*/ziglang/):
-//   zig c++ -std=gnu++20 -Wall -Wextra -fsanitize=undefined -I. \
+//   zig c++ -std=gnu++20 -Wall -Wextra -fsanitize=undefined -I. -Icomponents/sd_pro_clock \
 //       tests/test_webui_logic.cpp -o /tmp/twl && /tmp/twl
 // Add `-target x86-linux-musl -static` (drop -fsanitize) for a 32-bit build:
 // the target's `long` is 32-bit, which the integer-boundary checks cover.

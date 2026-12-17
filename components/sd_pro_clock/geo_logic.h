@@ -20,8 +20,8 @@ struct Saved {
 };
 
 // Its persisted form: the sd-pro-clock.yaml global geo_saved, an int[4] with
-// restore_value (flash is written only when the value changes). A plain type
-// because ESPHome declares the globals before it includes the headers:
+// restore_value (flash is written only when the value changes). A plain int[4]
+// (not Saved) so the value already restored from flash keeps its layout:
 //   [0] valid, [1] offset_s, [2] lat x 1e4, [3] lon x 1e4
 inline Saved from_store(const int *g) { return Saved{g[0], g[1], (float) g[2] / 1e4f, (float) g[3] / 1e4f}; }
 inline void to_store(const Saved &s, int *g) {

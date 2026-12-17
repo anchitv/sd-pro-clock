@@ -5,22 +5,23 @@
 // (FreeRTOS, esp_partition backed by a RAM "flash" that counts erases and
 // catches writes to unerased bytes, a controllable esp_timer clock, NVS, an
 // ESPHome Display that records pixels, ESP_LOG to stderr; lwip/sockets.h maps
-// to the host's BSD sockets). The real TJpgDec (tjpgd/tjpgd.c) decodes. The
+// to the host's BSD sockets). The real TJpgDec (components/tjpgd/tjpgd.c,
+// reached through a forwarding stub of its ESPHome include path) decodes. The
 // connection tests run serve() over TCP loopback.
 //
 // Run it through the project's single test entry point, from the project root:
 //   tools/run_tests.sh
 // or build and run it directly from the project root (zig's bundled clang;
 // tjpgd.c is C and must be compiled separately, as C):
-//   zig cc -c -O1 tjpgd/tjpgd.c -o /tmp/tjpgd.o && \
+//   zig cc -c -O1 components/tjpgd/tjpgd.c -o /tmp/tjpgd.o && \
 //   zig c++ -std=gnu++20 -O1 -Wall -Wextra -fsanitize=address,undefined \
-//       -Itests/stub_geekdisp -I. tests/test_geekdisp.cpp /tmp/tjpgd.o \
+//       -Itests/stub_geekdisp -I. -Icomponents/sd_pro_clock tests/test_geekdisp.cpp /tmp/tjpgd.o \
 //       -lpthread -o /tmp/tgd && /tmp/tgd
 // 32-bit: add `-target x86-linux-musl -static` to both commands and drop
 // -fsanitize. g++/gcc work the same way.
 // Per-file flags for tools/run_tests.sh:
-//   RUN_TESTS_FLAGS: -O1 -Itests/stub_geekdisp -lpthread
-//   RUN_TESTS_C_SOURCES: tjpgd/tjpgd.c   (compile as C, then link)
+//   RUN_TESTS_FLAGS: -O1 -Itests/stub_geekdisp -Icomponents/sd_pro_clock -lpthread
+//   RUN_TESTS_C_SOURCES: components/tjpgd/tjpgd.c   (compile as C, then link)
 //
 // Must run from the project root: the fixtures are read from
 // tests/fixtures/geekdisp/. They were made with ffmpeg (lavfi testsrc, one

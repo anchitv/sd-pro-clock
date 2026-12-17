@@ -12,7 +12,7 @@
 // ~/.cache/uv/archive-v0/*/ziglang/). It must be a 32-bit build: analog.h's
 // Key static_assert expects 4-byte pointers, as on the ESP32-C2:
 //   zig c++ -target x86-linux-musl -static -std=gnu++20 -Wall -Wextra \
-//       -fconstexpr-steps=100000000 -I. -Itools/bench/src/stub \
+//       -fconstexpr-steps=100000000 -I. -Icomponents/sd_pro_clock -Itools/bench/src/stub \
 //       tests/test_clockface_logic.cpp -o /tmp/tcl && /tmp/tcl
 // (g++: -m32 instead of -target ...; clang also needs -fconstexpr-steps for
 // the compile-time tables.)

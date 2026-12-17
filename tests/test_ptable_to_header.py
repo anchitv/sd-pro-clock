@@ -1,5 +1,5 @@
-"""Checks the committed repartition/new_ptable.h, partitions.csv and
-tools/ptable_to_header.py against each other. Needs no build; if
+"""Checks the committed components/sd_pro_repartition/new_ptable.h,
+partitions.csv and tools/ptable_to_header.py against each other. Needs no build; if
 sd-pro-clock.yaml has been compiled, also checks the partition table ESP-IDF
 generated against the header.
 
@@ -20,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOL = os.path.join(ROOT, "tools", "ptable_to_header.py")
 BIN = os.path.join(ROOT, ".esphome", "build", "sd-pro-clock", "build",
                    "partition_table", "partition-table.bin")
-HEADER = os.path.join(ROOT, "repartition", "new_ptable.h")
+HEADER = os.path.join(ROOT, "components", "sd_pro_repartition", "new_ptable.h")
 CSV = os.path.join(ROOT, "partitions.csv")
 
 # ESP-IDF names used in partitions.csv (gen_esp32part.py TYPES / SUBTYPES).
