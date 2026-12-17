@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.13.13"
+  ESPHOME_VERSION: "2026.11.3"
+
+jobs:
+  tests:
+    name: Host tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: .github/workflows/ci.yml
+      # Native builds use the runner's g++; zig provides the 32-bit (x86-linux-musl) builds.
+      - name: Install zig for the 32-bit builds
+        run: |
+          zig="$(uv run --no-project --with ziglang==0.17.1 python -I -c \
+            'import os, ziglang; print(os.path.join(os.path.dirname(ziglang.__file__), "zig"))')"
+          echo "ZIG=$zig" >> "$GITHUB_ENV"
+      - run: tools/run_tests.sh
+
+  generated:
+    name: Generated files
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "26.14.0"
+      # check_generated.sh needs ESP-IDF's gen_esp32part.py (stdlib-only script);
+      # fetch just that file from the IDF release ESPHome 2026.11.3 uses.
+      - name: Fetch gen_esp32part.py (ESP-IDF v5.5.6)
+        run: |
+          dir="$RUNNER_TEMP/esp-idf/components/partition_table"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/gen_esp32part.py" \
+            https://raw.githubusercontent.com/espressif/esp-idf/v5.5.6/components/partition_table/gen_esp32part.py
+          echo "02f6c1c5f012393d47987ee64bc50ba319a2eda48cbcec754d8cfaf780cce529  $dir/gen_esp32part.py" | sha256sum -c -
+          echo "IDF=$RUNNER_TEMP/esp-idf" >> "$GITHUB_ENV"
+      - run: tools/check_generated.sh
+
+  esphome-config:
+    name: ESPHome config
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: .github/workflows/ci.yml
+      - run: cp secrets.example.yaml secrets.yaml
+      # The full config dump is ~2000 lines; print it only on failure.
+      - name: esphome config
+        run: |
+          for y in sd-pro-clock.yaml repartition.yaml; do
+            log="$RUNNER_TEMP/config-$y.log"
+            if uv tool run --from "esphome==$ESPHOME_VERSION" esphome config "$y" > "$log" 2>&1; then
+              echo "OK    $y"
+            else
+              echo "FAIL  $y"; tail -n 60 "$log"; exit 1
+            fi
+          done
+
+  gitleaks:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks
+        run: |
+          tgz="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tgz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$tgz"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$RUNNER_TEMP/$tgz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+      - name: Scan the new commits
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            range="$BASE_SHA..$HEAD_SHA"
+          elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            range="$BEFORE..$SHA"
+          else
+            range="$SHA"  # first push or force push: everything reachable
+          fi
+          echo "Scanning $range"
+          "$RUNNER_TEMP/gitleaks/gitleaks" git --no-banner --redact --verbose --log-opts="$range" .
