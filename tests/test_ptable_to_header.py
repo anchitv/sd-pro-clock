@@ -1,7 +1,9 @@
-"""Checks the partition table ESP-IDF generated for partitions.csv, and the
-header tools/ptable_to_header.py makes from it.
+"""Checks the committed repartition/new_ptable.h, partitions.csv and
+tools/ptable_to_header.py against each other. Needs no build; if
+sd-pro-clock.yaml has been compiled, also checks the partition table ESP-IDF
+generated against the header.
 
-Run from the project root after compiling sd-pro-clock.yaml:
+Run all project tests with tools/run_tests.sh, or from the project root:
     python3 -I tests/test_ptable_to_header.py -v
 """
 import hashlib
@@ -19,6 +21,12 @@ TOOL = os.path.join(ROOT, "tools", "ptable_to_header.py")
 BIN = os.path.join(ROOT, ".esphome", "build", "sd-pro-clock", "build",
                    "partition_table", "partition-table.bin")
 HEADER = os.path.join(ROOT, "repartition", "new_ptable.h")
+CSV = os.path.join(ROOT, "partitions.csv")
+
+# ESP-IDF names used in partitions.csv (gen_esp32part.py TYPES / SUBTYPES).
+CSV_TYPES = {"app": 0x00, "data": 0x01}
+CSV_SUBTYPES = {"ota_0": 0x10, "ota_1": 0x11, "ota": 0x00, "nvs": 0x02,
+                "spiffs": 0x82}
 
 
 def load_tool():
@@ -39,8 +47,26 @@ class PtableToHeaderTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tool = load_tool()
-        with open(BIN, "rb") as f:
-            cls.data = f.read()
+        with open(HEADER) as f:
+            cls.header_text = f.read()
+        cls.data = parse_header(cls.header_text)
+
+    def test_committed_header_validates(self):
+        self.tool.validate(self.data)
+
+    def test_partitions_csv_matches_target_entries(self):
+        entries = []
+        with open(CSV) as f:
+            for line in f:
+                line = line.split("#", 1)[0].strip()
+                if not line:
+                    continue
+                name, ptype, subtype, offset, size, *flags = [
+                    x.strip() for x in line.split(",")]
+                self.assertEqual("".join(flags), "", f"{name} has flags")
+                entries.append((name, CSV_TYPES[ptype], CSV_SUBTYPES[subtype],
+                                int(offset, 0), int(size, 0)))
+        self.assertEqual(entries, self.tool.TARGET_ENTRIES)
 
     def test_length_is_0xC00(self):
         self.assertEqual(len(self.data), 0xC00)
@@ -115,18 +141,37 @@ class PtableToHeaderTest(unittest.TestCase):
                     self.tool.validate(bytes(bad))
 
     def test_header_roundtrip(self):
+        """The generator reproduces the committed header exactly."""
         with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "partition-table.bin")
+            with open(src, "wb") as f:
+                f.write(self.data)
             out = os.path.join(tmp, "new_ptable.h")
-            subprocess.run([sys.executable, "-I", TOOL, BIN, out], check=True)
+            subprocess.run([sys.executable, "-I", TOOL, src, out], check=True)
             with open(out) as f:
                 text = f.read()
-        self.assertEqual(parse_header(text), self.data)
+        self.assertEqual(text, self.header_text)
         self.assertIn("constexpr size_t NEW_PTABLE_LEN = 0xC00;", text)
-        self.assertIn("static const uint8_t NEW_PTABLE[0xC00]", text)
+        self.assertIn("constexpr uint8_t NEW_PTABLE[0xC00]", text)
 
-    def test_committed_header_matches_bin(self):
-        with open(HEADER) as f:
-            self.assertEqual(parse_header(f.read()), self.data)
+    def test_tool_refuses_bad_table_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "partition-table.bin")
+            bad = bytearray(self.data)
+            bad[3 * 32 + 8] ^= 0x01
+            with open(src, "wb") as f:
+                f.write(bytes(bad))
+            out = os.path.join(tmp, "new_ptable.h")
+            r = subprocess.run([sys.executable, "-I", TOOL, src, out],
+                               capture_output=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertFalse(os.path.exists(out))
+
+    @unittest.skipUnless(os.path.exists(BIN),
+                         "sd-pro-clock.yaml not compiled: no partition-table.bin")
+    def test_build_bin_matches_committed_header(self):
+        with open(BIN, "rb") as f:
+            self.assertEqual(f.read(), self.data)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # One-shot firmware that rewrites the flash partition table over Wi-Fi (see repartition/).
 # Upload it to the clock while the clock runs from app0; it replaces the table at 0x8000
-# with the target layout in partitions.csv and reboots. It has no display and no other components.
+# with the target layout in partitions.csv and reboots. It has no display; its only entities are the status text and two recovery buttons.
 #
 # Built with the default ESPHome partition table; that does not matter for an OTA upload, the
 # device keeps its own table. Size must stay at or below 786,432 bytes (the stock 768 KB slot).
@@ -78,6 +78,32 @@ text_sensor:
   - platform: template
     id: rp_text
     name: "Repartition status"
+
+# Recovery, both done on the device from Home Assistant (no serial needed):
+#  - "Retry new table": while FAILED, writes the new table again (then the old one if that fails);
+#    after RESTORED_OLD, NOT_STARTED or ATTEMPTED_BEFORE, re-runs every check and writes once more.
+#    Refused in any other state. A later boot never retries on its own (attempt marker in NVS).
+#  - "Restore old table": only while FAILED, writes back the old table read before the first erase.
+# While FAILED, OTA uploads are refused (they end in a reboot) and nothing here reboots the device.
+button:
+  - platform: template
+    name: "Retry new table"
+    on_press:
+      - lambda: |-
+          id(rp_status) = (int) repartition::retry(id(rp_status));
+          id(rp_text).publish_state(repartition::status_text(id(rp_status)));
+      - if:
+          condition:
+            lambda: return id(rp_status) == (int) repartition::Status::WRITE_OK;
+          then:
+            - delay: 3s
+            - lambda: esp_restart();
+  - platform: template
+    name: "Restore old table"
+    on_press:
+      - lambda: |-
+          id(rp_status) = (int) repartition::restore(id(rp_status));
+          id(rp_text).publish_state(repartition::status_text(id(rp_status)));
 
 # While FAILED, repeat the warning so a log viewer attached later still sees it.
 interval:

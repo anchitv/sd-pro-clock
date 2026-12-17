@@ -84,7 +84,8 @@ def render_header(data: bytes) -> str:
         "namespace repartition {\n"
         "\n"
         f"constexpr size_t NEW_PTABLE_LEN = 0x{len(data):X};\n"
-        f"static const uint8_t NEW_PTABLE[0x{len(data):X}] = {{\n"
+        # constexpr, not static const: repartition.h static_asserts the bytes against TARGET.
+        f"constexpr uint8_t NEW_PTABLE[0x{len(data):X}] = {{\n"
         + "\n".join(lines) + "\n"
         "};\n"
         "\n"
