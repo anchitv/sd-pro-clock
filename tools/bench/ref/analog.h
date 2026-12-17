@@ -46,8 +46,15 @@ struct Ctx {
   int cond{sky::COND_SUNNY};
   int around{0};          // round dials: 0 = weather sky, 1 = black
   bool icon_white{false}; // icon colour setting
-  int icon_x{36};         // 3-5 complication group: icon left area (set by render)
+  int icon_x{36};         // 3-5 complication group: icon left area (set by prepare_texts)
 };
+
+// True when the design shows the weather sky (as the project's analog.h; used
+// by clockface.h): always on 3-5, on the round dials (3-2, 3-6) with "Weather
+// sky" around the dial and weather data.
+inline bool design_uses_sky(int design, int around, bool has_weather) {
+  return design == D_SKYDIAL || ((design == D_STATION || design == D_CHRONO) && around == 0 && has_weather);
+}
 
 // Font instances used by the faces (ids match the YAML).
 struct Fonts {
@@ -691,7 +698,7 @@ inline void marks_row(uint16_t *row, int y, int design, const Angles &a, const C
       if (ctx.has_weather) {
         // weather icon at 9 (28 px), centred like the preview's complication group
         const int gx = ctx.icon_x;
-        icons::blend_row(row, y, gx + 9 - 14, 120 - 14, ctx.cond, 0, ctx.icon_white);
+        icons::blend_row(row, y, gx + 9 - 14, 121 - 14, ctx.cond, 0, ctx.icon_white);  // centre (icon_x + 9, 121)
       }
       break;
     }
@@ -733,20 +740,17 @@ inline void marks_row(uint16_t *row, int y, int design, const Angles &a, const C
         else
           onePx_row(row, y, ang, 98.6, 101.2, trackC, 191);
       }
-      // applied faceted batons with a black lacquer insert + polished highlight edge
+      // applied faceted batons with a black lacquer insert
       for (int i = 1; i < 12; i++) {
         const float ang = i / 12.0f * TAU;
         const float s = sinf(ang), c = cosf(ang), w = 5.2;
-        float barpts[8], f1[8], f2[8], insert[8], hl[8];
+        float barpts[8], f1[8], f2[8], insert[8];
         bar(79, 92.5, w, w, barpts);
-        hand_row(row, y, ang, barpts, 4, C8(0, 0, 0), 72, 120, 120, 0.8, 1.3);
+        hand_row(row, y, ang, barpts, 4, C8(0, 0, 0), 77, 120, 120, 0.8, 1.3);
         f1[0] = 79; f1[1] = -w / 2; f1[2] = 92.5; f1[3] = -w / 2; f1[4] = 92.5; f1[5] = 0; f1[6] = 79; f1[7] = 0;
         hand_row(row, y, ang, f1, 4, litSteel(-c, -s, 0.05f), 256);
         f2[0] = 79; f2[1] = 0; f2[2] = 92.5; f2[3] = 0; f2[4] = 92.5; f2[5] = w / 2; f2[6] = 79; f2[7] = w / 2;
         hand_row(row, y, ang, f2, 4, litSteel(c, s, -0.05f), 256);
-        hl[0] = 82.6; hl[1] = -w / 2 + 0.4; hl[2] = 98.4; hl[3] = -w / 2 + 0.4; hl[4] = 98.4; hl[5] = -w / 2 + 1.5;
-        hl[6] = 82.6; hl[7] = -w / 2 + 1.5;
-        hand_row(row, y, ang, hl, 4, C8(236, 238, 242), 230);
         bar(80.4, 91.1, 2.0, 2.0, insert);
         hand_row(row, y, ang, insert, 4, black, 256);
       }
@@ -881,7 +885,7 @@ inline void hands_row(uint16_t *row, int y, int design, const Angles &a, const C
 
 /* ---------- text preparation per design ---------- */
 
-inline void prepare_texts(int design, const Ctx &ctx, const Fonts &F, const uint16_t *skyrow120) {
+inline void prepare_texts(int design, Ctx &ctx, const Fonts &F, const uint16_t *skyrow120) {
   char buf[20];
   switch (design) {
     case D_BAUHAUS: {
@@ -908,11 +912,19 @@ inline void prepare_texts(int design, const Ctx &ctx, const Fonts &F, const uint
     }
     case D_SKYDIAL: {
       if (!ctx.has_weather) break;  // no complications without weather data
-      // temperature string; the group is centred at x=64 like the preview
-      // (ctx.icon_x was computed by render()).
+      // temperature string; centre the icon + temperature group at x=64 by the
+      // temperature's ink width (faces.js: 22 + 4 + ink width): place it at
+      // x=0, then move it (and set ctx.icon_x for the icon in marks_row)
       snprintf(buf, sizeof(buf), "%d°", (int)std::lround(ctx.temp));
       const Col bg = skyrow120 ? sky_col(skyrow120, 64) : C8(20, 40, 80);
-      add_text(F.f18_500, buf, ctx.icon_x + 26, 120, 'l', C8(255, 255, 255), bg);
+      const int n0 = g_tel_n;
+      add_text(F.f18_500, buf, 0, 120, 'l', C8(255, 255, 255), bg);
+      const int tw = g_tel_n > n0 ? g_tel[n0].inkW : 0;
+      ctx.icon_x = 64 - (22 + 4 + tw) / 2;
+      if (tw) {
+        g_tel[n0].x += ctx.icon_x + 26;
+        g_tel[n0].sx += ctx.icon_x + 26;  // integer shift: lround(x - L) moves by the same amount
+      }
       snprintf(buf, sizeof(buf), "%s %d", DAYS[ctx.dow], ctx.date);
       add_text(F.f18_500, buf, 176, 120, 'c', C8(255, 255, 255), bg);
       break;
@@ -969,13 +981,6 @@ inline void render(esphome::display::Display &it, int y0, int design, Ctx &ctx, 
   const Angles a = angles(ctx.hour, ctx.minute);
   const bool round = (design == D_STATION || design == D_CHRONO);
   const bool use_sky = design == D_SKYDIAL || (round && ctx.around == 0 && ctx.has_weather);
-  // 3-5 complication geometry: centre the icon+temperature group at x=64.
-  if (design == D_SKYDIAL && ctx.has_weather) {
-    char buf[20];
-    snprintf(buf, sizeof(buf), "%d°", (int)std::lround(ctx.temp));
-    const int tw = text_width(F.f18_500, buf);
-    ctx.icon_x = 64 - (22 + 4 + tw) / 2;
-  }
   // text preparation (one sky row gives the glyph background colour for 3-5)
   g_tel_n = 0;
   const uint16_t *sky120 = nullptr;

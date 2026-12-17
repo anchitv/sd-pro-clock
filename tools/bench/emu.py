@@ -8,6 +8,17 @@ the hooks are attached at bench_measure_begin(). Phase boundaries come from
 stores to BENCH_MARK_ADDR (see src/bench_mark.h); the running count is
 snapshotted at each one (attribution error <= one block, a few instructions).
 
+ROM: the firmware takes soft-float and libgcc from the mask ROM (RVfplib, via
+esp32c2.rom.rvfp.ld, which run.sh links too); --rom-elf maps that ROM's code
+and constant data from Espressif's esp-rom-elfs image, so those calls run the
+real ROM code and are counted like any other instruction.
+
+Cost model (what the "ms" column means and does not include): 1 instruction
+per cycle at 120 MHz; no flash-cache misses (code and tables in flash cost
+the same as ROM/SRAM); multi-cycle mul/div, taken branches and load-use
+stalls are not modelled; the SPI transfer of the frame (~23 ms per frame at
+40 MHz on the device) is NOT included.
+
 Per-function profile: every executed instruction address is attributed to
   * its ELF function symbol (self count; inlined code counts in its caller), and
   * the innermost inlined source function (addr2line -i), which keeps e.g.
@@ -37,8 +48,38 @@ COND_NAMES = ["sunny", "clear-night", "partlycloudy", "cloudy", "fog", "rainy", 
               "snowy-rainy", "hail", "lightning", "lightning-rainy", "windy", "exceptional"]
 
 
+# Mask ROM regions taken from the ROM ELF (code + jump tables, constant data).
+ROM_CODE = (0x40000000, 0x40090000)
+ROM_DATA = (0x3FF40000, 0x3FF50000)
+
+
+def load_rom(path):
+    """ROM image: [(addr, bytes)] of its code and rodata sections, plus function
+    ranges (ROM asm routines carry no symbol sizes: a global symbol runs to the next)."""
+    secs = []
+    names = {}
+    with open(path, "rb") as f:
+        elf = ELFFile(f)
+        for sec in elf.iter_sections():
+            a = sec["sh_addr"]
+            if sec["sh_type"] == "SHT_PROGBITS" and sec["sh_flags"] & 2 and sec["sh_size"] and (
+                    ROM_CODE[0] <= a < ROM_CODE[1] or ROM_DATA[0] <= a < ROM_DATA[1]):
+                secs.append((a, sec.data()))
+            if isinstance(sec, SymbolTableSection):
+                for sym in sec.iter_symbols():
+                    if (sym.name and sym["st_info"]["bind"] == "STB_GLOBAL"
+                            and sym["st_info"]["type"] in ("STT_FUNC", "STT_NOTYPE")
+                            and ROM_CODE[0] <= sym["st_value"] < ROM_CODE[1]):
+                        names.setdefault(sym["st_value"], sym.name)
+    addrs = sorted(names)
+    end = max(a + len(d) for a, d in secs if ROM_CODE[0] <= a < ROM_CODE[1])
+    funcs = [(a, (addrs[i + 1] if i + 1 < len(addrs) else end) - a, "rom:" + names[a])
+             for i, a in enumerate(addrs)]
+    return secs, funcs
+
+
 class Elf:
-    def __init__(self, path):
+    def __init__(self, path, rom=None):
         self.path = path
         with open(path, "rb") as f:
             elf = ELFFile(f)
@@ -55,6 +96,11 @@ class Elf:
                         self.syms.setdefault(s.name, s["st_value"])
                     if s["st_info"]["type"] == "STT_FUNC" and s["st_size"] > 0:
                         funcs.append((s["st_value"], s["st_size"], s.name))
+        self.rom_secs = []
+        if rom:
+            self.rom_secs, rom_funcs = load_rom(rom)
+            funcs += rom_funcs
+            self.segments += [(a, d, len(d)) for a, d in self.rom_secs]
         funcs.sort()
         self.func_addrs = [f[0] for f in funcs]
         self.funcs = funcs
@@ -79,14 +125,15 @@ def insn_addrs(code, base):
 
 def run_config(args):
     """Emulate one config; returns phase counts (+ block counts for profiling)."""
-    elf_path, cfg, profile, ppm_path, limit = args
-    elf = Elf(elf_path)
+    elf_path, rom_path, cfg, profile, ppm_path, limit = args
+    elf = Elf(elf_path, rom_path)
     uc = Uc(UC_ARCH_RISCV, UC_MODE_RISCV32)
-    uc.mem_map(0x40000000, 1 << 20)
+    uc.mem_map(0x40000000, 1 << 20)  # mask ROM image + the bench's "ROM" window (link.ld)
+    uc.mem_map(ROM_DATA[0], ROM_DATA[1] - ROM_DATA[0])  # mask ROM constants (e.g. libgcc's __clz_tab)
     uc.mem_map(0x42000000, 4 << 20)
     uc.mem_map(0x3FC80000, 1 << 20)
     uc.mem_map(MARK_ADDR, 0x1000)
-    for vaddr, data, memsz in elf.segments:
+    for vaddr, data, memsz in elf.segments:  # includes the ROM sections
         uc.mem_write(vaddr, data)
     raw = struct.pack("<10i2f", *[int(cfg[k]) for k in CFG_FIELDS], float(cfg["el"]), float(cfg["temp"]))
     uc.mem_write(elf.syms["bench_cfg"], raw)
@@ -200,6 +247,10 @@ MATH_PREFIX = ("sinf", "cosf", "sqrtf", "floorf", "ceilf", "expf", "powf", "fmod
 
 
 def is_soft_float(name):
+    if name.startswith("rom:"):  # ROM RVfplib / libgcc: rom:_rvfp__mulsf3, rom:__call__rvfp__mulsf3, ...
+        name = name[4:]
+        name = name[7:] if name.startswith("__call_") else name
+        name = name[5:] if name.startswith("_rvfp") else name
     return name in SOFT_FLOAT or name.startswith(MATH_PREFIX) or name.endswith(("sf3", "sf2", "df3", "df2"))
 
 
@@ -247,7 +298,8 @@ def innermost(addr2line, elf_path, addrs):
             expect_func = True
             continue
         if expect_func and cur is not None:
-            names[cur] = ln.strip()
+            if ln.strip() != "??":  # no debug info (e.g. mask ROM code): callers fall back to the symbol
+                names[cur] = ln.strip()
             expect_func = False
     return names
 
@@ -300,6 +352,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("elf")
     ap.add_argument("--addr2line", default=None)
+    ap.add_argument("--rom-elf", default=None,
+                    help="ESP32-C2 mask ROM ELF (esp-rom-elfs), for the ROM soft-float/libgcc calls")
     ap.add_argument("-j", "--jobs", type=int, default=min(16, os.cpu_count() or 1))
     ap.add_argument("--filter", default="", help="only configs whose name contains this text")
     ap.add_argument("--frames", type=int, default=1, help="measured frames per config (averaged)")
@@ -313,6 +367,10 @@ def main():
     ap.add_argument("--json", default=None, help="write raw results here")
     a = ap.parse_args()
 
+    if a.rom_elf is None:
+        probe = Elf(a.elf)
+        if any(ROM_CODE[0] <= v < 0x40090000 and k.startswith("__") for k, v in probe.syms.items()):
+            sys.exit("emu.py: the ELF calls mask ROM routines (esp32c2.rom.rvfp.ld); pass --rom-elf")
     cfgs = [c for c in build_configs() if a.filter in c["name"]]
     chrono_mask = int(a.chrono_strips, 0)
     for c in cfgs:
@@ -328,18 +386,23 @@ def main():
             return None
         return os.path.join(a.ppm, "".join(ch if ch.isalnum() else "_" for ch in c["name"]).strip("_") + ".ppm")
 
-    jobs = [(a.elf, c, True, ppm_for(c), a.limit) for c in cfgs]
+    jobs = [(a.elf, a.rom_elf, c, True, ppm_for(c), a.limit) for c in cfgs]
     t0 = time.time()
     with mp.Pool(a.jobs) as pool:
         results = pool.map(run_config, jobs, chunksize=1)
     wall = time.time() - t0
 
-    elf = Elf(a.elf)
+    elf = Elf(a.elf, a.rom_elf)
     _ELF[0] = elf
     print()
     print("Instructions per frame (RV32IMC, -Os, unicorn exact count); ms = instructions / 120e3 (1 IPC @ 120 MHz)")
-    print("begin = clockui::begin_frame(); clear = auto-clear fill of the 4 strip buffers; rows = sky/icons rows + "
-          "draw_pixels_at (analog: whole analog::render); text = it.print calls; other = strip loop overhead")
+    print("MODEL LIMITS: 1 instruction per cycle; no flash-cache misses; multi-cycle mul/div and pipeline stalls "
+          "not modelled;\n  the SPI transfer of the frame (~23 ms per frame at 40 MHz) is NOT included; soft-float "
+          "and libgcc run the\n  mask ROM's code%s; printf/mem*/str* are the toolchain's newlib-nano, not the ROM's." % (
+              "" if a.rom_elf else " (NOT mapped: --rom-elf missing)"))
+    print("begin = clockui::begin_frame(); clear = auto-clear fill of the 4 strip buffers (only with the yaml's "
+          "auto_clear_enabled: true); rows = sky/icons rows + draw_pixels_at (analog: whole analog::render); "
+          "text = text formatting + it.print calls; other = strip loop overhead")
     hdr = "%-40s %11s %10s %12s %11s %9s %12s %8s" % ("config", "begin", "clear", "rows/render", "text",
                                                     "other", "total", "ms")
     print(hdr)

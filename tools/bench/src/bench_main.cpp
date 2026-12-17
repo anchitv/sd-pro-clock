@@ -16,15 +16,6 @@
 #include "esphome/components/display/display.h"
 #include "esphome/components/font/font.h"
 
-// PERF-DIAG hooks in the yaml lambdas (perf.h): no-op stubs.
-namespace perf {
-inline int64_t now_us() { return 0; }
-inline uint32_t f_rows{0}, f_text{0}, f_lambda{0};
-struct Scope {
-  explicit Scope(uint32_t &) {}
-};
-}  // namespace perf
-
 #include "sky.h"
 #include "icons.h"
 #include "analog.h"
@@ -36,18 +27,11 @@ using namespace esphome;
 using namespace esphome::display;
 
 // ESPHome sensors the lambdas read (has_state() + state).
-struct BenchSensor {
-  float state{NAN};
-  bool has_state_{false};
-  bool has_state() const { return this->has_state_; }
-};
 struct BenchTextSensor {
   std::string state;
   bool has_state_{false};
   bool has_state() const { return this->has_state_; }
 };
-static BenchSensor w_humidity_obj;
-static BenchSensor *const w_humidity = &w_humidity_obj;
 static BenchTextSensor w_cond_obj;
 static BenchTextSensor *const w_cond = &w_cond_obj;
 
@@ -109,7 +93,7 @@ static void setup_look(const BenchCfg &c) {
   look.dow = 3;  // Wednesday
   look.date = 16;
   look.mon = 11;  // December
-  look.frame_ms = 333;  // 3 fps (the Animation default)
+  look.frame_ms = 125;  // 8 fps (the Animation default, = clockface.h Look::frame_ms)
   // forecast rows exactly as the HA template sends them (parsed by the real parser)
   look.ndaily = clockui::parse_fc("2026-12-16 00:00:00;sunny;27;17;;40;|"
                                   "2026-12-17 00:00:00;rainy;22;15;;80;3|"
@@ -118,8 +102,6 @@ static void setup_look(const BenchCfg &c) {
   look.nhourly = clockui::parse_fc("2026-12-16 11:00:00;sunny;24|2026-12-16 12:00:00;partlycloudy;25|"
                                    "2026-12-16 13:00:00;cloudy;25|2026-12-16 14:00:00;rainy;23",
                                    look.hourly, 8, 3);
-  w_humidity_obj.state = 64.0f;
-  w_humidity_obj.has_state_ = look.has_weather;
   w_cond_obj.has_state_ = look.has_weather && c.cond >= 0 && c.cond < 14;
   if (w_cond_obj.has_state_) w_cond_obj.state = COND_STATE[c.cond];
 }
@@ -130,7 +112,7 @@ int main() {
   BenchCfg c;
   std::memcpy(&c, (const void *)&bench_cfg, sizeof(c));
   disp.setup(bench_strip_buf);
-  disp.set_auto_clear(true);  // main.cpp: disp->set_auto_clear(true)
+  disp.set_auto_clear(BENCH_AUTO_CLEAR);  // the yaml's auto_clear_enabled (gen_pages.inc)
   setup_look(c);
   bench::Writer w = c.page == 0 ? bench_page_digital : c.page == 1 ? bench_page_analog : bench_page_weather;
   uint32_t tms = 600000;
