@@ -20,7 +20,7 @@
 //    sky dial (animated sky under the text) the glyph alpha is blended over
 //    the actual pixel instead.
 //
-// API (step 2 builds a redraw-on-change engine on these):
+// API:
 //   bool prepare(design, ctx, fonts)   per minute / date / settings change;
 //                                      cheap no-op (returns false) when nothing
 //                                      changed, true when the face changed.
@@ -39,8 +39,8 @@
 //
 // Memory: RAM (.bss) = impl::g_st 3,344 B (hand primitives + edges 908,
 // 40 text boxes 400, 6 palettes 216, ink pool 1,792, flags) + render()'s row
-// buffer 480 + the 3-3 noise table 720. Flash: DIST 28,800 B + per-design
-// marks tables 27.3 KB (MARKS<0..5>).
+// buffer 480 + the 3-3 noise table 720. Flash: DIST 28,800 B + the 3-6
+// sunray table SUNF 20,808 B + per-design marks tables 26.7 KB (MARKS<0..5>).
 #pragma once
 
 #include <cmath>
@@ -75,8 +75,14 @@ struct Ctx {
   int cond{sky::COND_SUNNY};
   int around{0};          // round dials: 0 = weather sky, 1 = black
   bool icon_white{false}; // icon colour setting
-  int icon_x{36};         // 3-5 complication group: icon left area (set by prepare/render)
 };
+
+// True when the design shows the weather sky: always on 3-5 (a static night
+// sky without weather data), on the round dials (3-2, 3-6) with "Weather sky"
+// around the dial and weather data.
+inline bool design_uses_sky(int design, int around, bool has_weather) {
+  return design == D_SKYDIAL || ((design == D_STATION || design == D_CHRONO) && around == 0 && has_weather);
+}
 
 // Font instances used by the faces (ids match the YAML; 4 bpp).
 struct Fonts {
@@ -218,7 +224,7 @@ ANALOG_HOT LC dec_lc(uint16_t stored) {
   const uint16_t v = swap565(stored);
   return {(int32_t)(v >> 11) << 8, (int32_t)((v >> 5) & 63) << 8, (int32_t)(v & 31) << 8};
 }
-static const uint8_t BAYER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+inline constexpr uint8_t BAYER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
 
 // Target colour of an anti-aliased primitive: RGB565 levels truncated like the
 // float renderer did ((int)(c * (31.0f / 255.0f))), packed (not byte-swapped).
@@ -461,10 +467,10 @@ constexpr Col litSteel(double nx, double ny, double bias) {
   return mixc(C8(96, 100, 108), C8(250, 251, 253), litMix(nx, ny, bias));
 }
 
-static const char *const DAYS[7] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
-static const char MON1[12] = {'J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'};
-static const char DOW1[7] = {'M', 'T', 'W', 'T', 'F', 'S', 'S'};  // Monday at the top (3-6)
-constexpr int TACHY[14] = {500, 400, 300, 250, 200, 180, 160, 140, 120, 110, 100, 90, 80, 70};
+inline constexpr const char *DAYS[7] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+inline constexpr char MON1[12] = {'J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'};
+inline constexpr char DOW1[7] = {'M', 'T', 'W', 'T', 'F', 'S', 'S'};  // Monday at the top (3-6)
+inline constexpr int TACHY[14] = {500, 400, 300, 250, 200, 180, 160, 140, 120, 110, 100, 90, 80, 70};
 constexpr double tachyAng(int v) { return (3600.0 / v) / 60.0 * TAU_D; }
 
 /* ---------- marks: everything drawn before the text (compile time, flash) ---------- */
@@ -592,19 +598,17 @@ template<class L> constexpr void build_marks(L &b, int design) {
         else
           onePx(b, ang, 98.6, 101.2, trackC, 191);
       }
-      // applied faceted batons with a black lacquer insert + polished highlight edge
+      // applied faceted batons with a black lacquer insert
       for (int i = 1; i < 12; i++) {
         const double ang = i / 12.0 * TAU_D;
         const double s = sin_d(ang), c = cos_d(ang), w = 5.2;
         double barpts[8]{}, insert[8]{};
         bar(79, 92.5, w, w, barpts);
-        hand(b, ang, barpts, 4, tcol(0, 0, 0), 72, 120, 120, 0.8, 1.3);
+        hand(b, ang, barpts, 4, tcol(0, 0, 0), 77, 120, 120, 0.8, 1.3);
         const double f1[8] = {79, -w / 2, 92.5, -w / 2, 92.5, 0, 79, 0};
         hand(b, ang, f1, 4, tcol(litSteel(-c, -s, 0.05)), 256);
         const double f2[8] = {79, 0, 92.5, 0, 92.5, w / 2, 79, w / 2};
         hand(b, ang, f2, 4, tcol(litSteel(c, s, -0.05)), 256);
-        const double hl[8] = {82.6, -w / 2 + 0.4, 98.4, -w / 2 + 0.4, 98.4, -w / 2 + 1.5, 82.6, -w / 2 + 1.5};
-        hand(b, ang, hl, 4, tcol(236, 238, 242), 230);
         bar(80.4, 91.1, 2.0, 2.0, insert);
         hand(b, ang, insert, 4, black, 256);
       }
@@ -878,6 +882,28 @@ inline void bg_field(uint16_t *row, int y, const int *bias) {
   }
 }
 
+// 3-6 sunray factor f = 4096 * (0.5 cos 2θ - 0.866 sin 2θ) (Q12, truncated), as
+// ((xx - yy) * 2048 - dx2 * dy2 * 7094) / (xx + yy) for dx2 = 2 * dx, dy2 = 2 * dy
+// (both odd). f depends only on |dx|, |dy| and sign(dx * dy), and swapping dx and
+// dy negates it with the opposite sign, so one table serves both signs:
+// SUNF[j * 102 + i] is f for |dx2| = 2i + 1, |dy2| = 2j + 1, dx * dy > 0, and f
+// for dx * dy < 0 is -SUNF[i * 102 + j]. 102 x 102 covers d < 102 px, the only
+// place the sunray is drawn. 20.8 KB flash; replaces a per-pixel divide.
+constexpr int SUN_N = 102;
+struct SunTab {
+  int16_t v[SUN_N * SUN_N];
+};
+constexpr SunTab make_sunf() {
+  SunTab t{};
+  for (int j = 0; j < SUN_N; j++)
+    for (int i = 0; i < SUN_N; i++) {
+      const int32_t a = 2 * i + 1, b = 2 * j + 1;
+      t.v[j * SUN_N + i] = (int16_t)(((a * a - b * b) * 2048 - a * b * 7094) / (a * a + b * b));
+    }
+  return t;
+}
+inline constexpr SunTab SUNF = make_sunf();
+
 // 3-6 Chronograph: polished case, tachy ring, silver sunray dial, three sub-dials.
 //
 // The row is split into zones by distance from the centre (DIST rows are
@@ -926,11 +952,15 @@ inline void bg_chrono(uint16_t *row, int y, const int *bias, bool sky) {
   const int dy2 = 2 * y - 239;
   const int32_t yy = dy2 * dy2;
   const uint16_t *drow = &DIST.v[didx(y - 120) * 120];
-  // silver dial with a faint sunray: sv * (1 + 0.025 cos(2θ + π/3))
+  // silver dial with a faint sunray: sv * (1 + 0.025 cos(2θ + π/3)); only
+  // called for d < 102 px (SUNF's range)
+  const int sj = imin(didx(y - 120), SUN_N - 1);  // rows past SUNF never draw the sunray
+  const int16_t *sun_same = &SUNF.v[sj * SUN_N];  // dx * dy > 0: SUNF[sj * 102 + i]
+  const int16_t *sun_opp = &SUNF.v[sj];           // dx * dy < 0: -SUNF[i * 102 + sj]
+  const bool top = y < 120;
   auto sunray = [&](int x) __attribute__((always_inline)) -> LC {
-    const int dx2 = 2 * x - 239;
-    const int32_t xx = dx2 * dx2;
-    const int32_t f = ((xx - yy) * 2048 - dx2 * dy2 * 7094) / (xx + yy);
+    const int i = didx(x - 120);
+    const int32_t f = ((x < 120) == top) ? sun_same[i] : -sun_opp[i * SUN_N];
     const int32_t k = (f * 26214) >> 16;  // 0.025 f, Q16
     return {sv.r + ((sv.r * k) >> 16), sv.g + ((sv.g * k) >> 16), sv.b + ((sv.b * k) >> 16)};
   };
@@ -1088,7 +1118,7 @@ struct Key {
 };
 static_assert(sizeof(Key) == 8 + 2 + 2 + sizeof(void *), "Key must have no padding");
 
-// Hands + caps: at most 18 primitives / 40 edges (3-6).
+// Hands + caps: at most 18 primitives / 43 edges (3-6).
 using HandList = PrimList<20, 48, 1>;
 
 // The prepared face (one instance, .bss; sizes in the report / header).
@@ -1147,10 +1177,11 @@ inline int find_pal_live(Col col) {
 // (vertically centred on y). Same layout rules as the float renderer's scratch:
 // advance layout, ESPHome glyph offsets, glyph pixels clipped to
 // [0, width) x [0, font height + 2), later glyphs overwrite earlier ones, ink =
-// levels >= 2; every non-zero level is drawn.
-inline void add_text(esphome::font::Font *f, const char *str, float x, float y, char align, int pal) {
+// levels >= 2; every non-zero level is drawn. Returns the ink width (0 when
+// nothing was added).
+inline int add_text(esphome::font::Font *f, const char *str, float x, float y, char align, int pal) {
   State &S = g_st;
-  if (f == nullptr || pal < 0 || S.ntext >= MAX_TEXT) return;
+  if (f == nullptr || pal < 0 || S.ntext >= MAX_TEXT) return 0;
   const int sw = clampi(text_width(f, str), 0, TS_W);
   const int sh = clampi(f->get_height() + 2, 0, TS_H);
   const int bpp = f->get_bpp();
@@ -1169,9 +1200,9 @@ inline void add_text(esphome::font::Font *f, const char *str, float x, float y, 
     }
     x_at += g->advance;
   }
-  if (bx1 <= bx0 || by1 <= by0) return;
+  if (bx1 <= bx0 || by1 <= by0) return 0;
   const int bw = bx1 - bx0, bh = by1 - by0, stride = (bw + 1) / 2;
-  if (S.ink_used + stride * bh > INK_POOL) return;
+  if (S.ink_used + stride * bh > INK_POOL) return 0;
   uint8_t *box = &S.ink[S.ink_used];
   std::memset(box, 0, stride * bh);
   x_at = 0;
@@ -1208,7 +1239,7 @@ inline void add_text(esphome::font::Font *f, const char *str, float x, float y, 
         B = imax(B, j + by0);
       }
     }
-  if (R < 0) return;
+  if (R < 0) return 0;
   const int inkW = R - L + 1;
   const int sx = (int)std::lround(align == 'l' ? x - L : x - (L + inkW / 2.0f));
   const int sy = (int)std::lround(y - (T + (B - T + 1) / 2.0f));
@@ -1220,6 +1251,7 @@ inline void add_text(esphome::font::Font *f, const char *str, float x, float y, 
   t.pal = (uint8_t)pal;
   t.off = S.ink_used;
   S.ink_used += stride * bh;
+  return inkW;
 }
 
 inline void text_row(uint16_t *row, int y) {
@@ -1285,7 +1317,11 @@ inline void prepare_texts(int design, const Ctx &ctx, const Fonts &F) {
       // the sky animates under the text: glyph alpha over the actual pixel
       const int white = find_pal_live(C8(255, 255, 255));
       snprintf(buf, sizeof(buf), "%d°", (int)std::lround(ctx.temp));
-      add_text(F.f18_500, buf, g_st.icon_x + 26, 120, 'l', white);
+      // centre the icon + temperature group at x=64 by the temperature's ink
+      // width (faces.js: 22 + 4 + ink width): rasterise at x=0, then move it
+      const int tw = add_text(F.f18_500, buf, 0, 120, 'l', white);
+      g_st.icon_x = (int16_t)(64 - (22 + 4 + tw) / 2);
+      if (tw) g_st.text[g_st.ntext - 1].x += g_st.icon_x + 26;
       snprintf(buf, sizeof(buf), "%s %d", DAYS[ctx.dow % 7], ctx.date);
       add_text(F.f18_500, buf, 176, 120, 'c', white);
       break;
@@ -1442,10 +1478,14 @@ inline bool prepare(int design, const Ctx &ctx, const Fonts &F) {
   k.dow = (int8_t)ctx.dow;
   k.date = (int8_t)ctx.date;
   k.mon = (int8_t)ctx.mon;
-  k.cond = (int8_t)ctx.cond;
   k.around = (int8_t)ctx.around;
-  k.temp = (int16_t)std::lround(ctx.temp);
-  k.has_weather = ctx.has_weather;
+  // weather inputs only where the face shows them: temperature and condition
+  // on 3-5, weather data on the sky faces (3-5 complications, 3-2/3-6 sky)
+  if (design == D_SKYDIAL) {
+    k.cond = (int8_t)ctx.cond;
+    k.temp = (int16_t)std::lround(ctx.temp);
+  }
+  if (design_uses_sky(design, ctx.around, true)) k.has_weather = ctx.has_weather;
   k.icon_white = ctx.icon_white;
   k.fonts = F.f18_500;
   State &S = g_st;
@@ -1454,17 +1494,11 @@ inline bool prepare(int design, const Ctx &ctx, const Fonts &F) {
   S.key = k;
   S.valid = true;
   S.design = (int8_t)design;
-  const bool round = design == D_STATION || design == D_CHRONO;
-  S.use_sky = design == D_SKYDIAL || (round && ctx.around == 0 && ctx.has_weather);
+  S.use_sky = design_uses_sky(design, ctx.around, ctx.has_weather);
   S.icon_on = design == D_SKYDIAL && ctx.has_weather;
   S.cond = (int8_t)ctx.cond;
   S.icon_white = ctx.icon_white;
-  S.icon_x = 36;
-  if (S.icon_on) {  // 3-5 complication geometry: centre the icon+temperature group at x=64
-    char buf[20];
-    snprintf(buf, sizeof(buf), "%d°", (int)std::lround(ctx.temp));
-    S.icon_x = (int16_t)(64 - (22 + 4 + text_width(F.f18_500, buf)) / 2);
-  }
+  S.icon_x = 36;  // 3-5: set by prepare_texts (complication geometry)
   S.ntext = 0;
   S.npal = 0;
   S.ink_used = 0;
@@ -1517,7 +1551,7 @@ inline void render_rows(uint16_t *out, int y_begin, int y_end, SkyRowFn sky_row)
       default: break;  // 3-5: the sky is the dial
     }
     draw_prims(out, y, mp, mn, me, mx);
-    if (S.icon_on) icons::blend_row(out, y, S.icon_x + 9 - 14, 120 - 14, S.cond, 0, S.icon_white);
+    if (S.icon_on) icons::blend_row(out, y, S.icon_x + 9 - 14, 121 - 14, S.cond, 0, S.icon_white);  // centre (icon_x + 9, 121)
     text_row(out, y);
     draw_prims(out, y, S.hands.p, S.hands.np, S.hands.e, S.hands.x);
   }
@@ -1529,7 +1563,6 @@ inline void render_rows(uint16_t *out, int y_begin, int y_end, SkyRowFn sky_row)
 inline void render(esphome::display::Display &it, int y0, int design, Ctx &ctx, const Fonts &F) {
   static uint16_t row[W];
   prepare(design, ctx, F);
-  ctx.icon_x = g_st.icon_x;
   for (int y = y0; y < y0 + 60 && y < H; y++) {
     render_rows(row, y, y + 1, sky::render_row_except);
     it.draw_pixels_at(0, y, W, 1, (const uint8_t *)row, esphome::display::COLOR_BITNESS_565, true);
@@ -1550,3 +1583,5 @@ inline void render(esphome::display::Display &it, int y0, int design, Ctx &ctx, 
 }
 
 }  // namespace analog
+
+#undef ANALOG_HOT

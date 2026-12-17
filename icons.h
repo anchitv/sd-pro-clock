@@ -44,11 +44,12 @@ inline void blend_row(uint16_t *buf, int y, int x0, int y0, int cond, int size_i
     if (x < 0 || x >= 240) continue;
     const int a = (data[dx >> 1] >> ((dx & 1) ? 0 : 4)) & 0x0F;
     if (!a) continue;
+    const int a256 = (a * 273 + 8) >> 4;  // coverage a / 15 as 0..256: a = 15 is exactly the tint
     const uint16_t v = (uint16_t)((buf[x] >> 8) | (buf[x] << 8));  // decode storage order
     int cr = (v >> 11) & 31, cg = (v >> 5) & 63, cb = v & 31;
-    cr += ((tr - cr) * a + 8) >> 4;
-    cg += ((tg - cg) * a + 8) >> 4;
-    cb += ((tb - cb) * a + 8) >> 4;
+    cr += ((tr - cr) * a256 + 128) >> 8;
+    cg += ((tg - cg) * a256 + 128) >> 8;
+    cb += ((tb - cb) * a256 + 128) >> 8;
     if (cr > 31) cr = 31;
     if (cg > 63) cg = 63;
     if (cb > 31) cb = 31;

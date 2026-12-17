@@ -100,6 +100,7 @@ inline int parse_fc(const char *s, FcRow *rows, int max_rows, int nfields) {
     r.cond = -1;
     r.has = 0;
     r.dt[0] = 0;
+    memset(r.v, 0, sizeof(r.v));  // a missing field reads 0, never a previous parse's value
     const char *p = s;
     const char *end = s + len;
     for (int f = 0; f < nfields && p < end; f++) {
@@ -119,7 +120,19 @@ inline int parse_fc(const char *s, FcRow *rows, int max_rows, int nfields) {
         buf[c] = 0;
         r.cond = cond_from_state(buf);
       } else {
-        r.v[f - 2] = (short)strtol(fs, nullptr, 10);
+        // A rounded integer (ha/clock-forecast.yaml); a ".ddd" tail is tolerated
+        // and truncated. Anything else ("nan", "unknown", "12abc") stays unset.
+        const char *fe = fs + fl;
+        char *ne = nullptr;
+        const long v = strtol(fs, &ne, 10);
+        const char *q = ne;
+        if (q != fs) {
+          while (q < fe && *q >= '0' && *q <= '9') q++;  // digits a libc may leave after an overflow
+          if (q < fe && *q == '.')
+            for (q++; q < fe && *q >= '0' && *q <= '9';) q++;
+        }
+        if (q == fs || q != fe) continue;
+        r.v[f - 2] = (short)(v < -32768 ? -32768 : v > 32767 ? 32767 : v);
         r.has |= (uint8_t)(1 << (f - 2));
       }
     }
@@ -159,7 +172,7 @@ struct Look {
   int nhourly{0};
   // frame timing
   uint32_t tms{0};
-  uint32_t frame_ms{333};
+  uint32_t frame_ms{125};  // 8 fps, the Animation default (the 100 ms interval derives it every tick)
   // user brightness (day-time value remembered across night dimming; NVS-
   // persisted in clockweb/bright — the loop loads it on its first tick, falling
   // back to the default below, and saves it debounced. The loop enforces it
@@ -189,13 +202,11 @@ inline void begin_frame() {
   sky::reset_strip();
   const uint32_t tms = look.tms;
   if (look.render_as == 1) {  // analog
-    if (look.design == 4) {   // 3-5 sky dial: the weather sky is the dial
+    if (analog::design_uses_sky(look.design, look.around, look.has_weather)) {
       if (look.has_weather)
         sky::begin(look.cond >= 0 ? look.cond : sky::COND_CLOUDY, look.el, tms, look.frame_ms);
-      else
+      else  // only 3-5 shows the sky without weather data
         sky::begin(sky::COND_CLEAR_NIGHT, -18, 0, 1000);  // calm static night sky, no motion
-    } else if ((look.design == 1 || look.design == 5) && look.around == 0 && look.has_weather) {
-      sky::begin(look.cond >= 0 ? look.cond : sky::COND_CLOUDY, look.el, tms, look.frame_ms);
     }
     return;
   }
@@ -221,11 +232,29 @@ inline void begin_frame() {
 // outside the strip are clipped one by one, so the pages skip the other prints.
 // Bounds cover every glyph (and the full-height box of a missing glyph), so no
 // pixel inside the strip is lost.
+// The bounds are cached per font (fonts are static objects, so the pointer
+// identifies one); a font past the cache's 8 slots is scanned on every call.
 inline bool text_in_strip(esphome::font::Font *f, int y, int y0) {
-  int lo = 0, hi = f->get_height();
-  for (const auto &g : f->get_glyphs()) {
-    if (g.offset_y < lo) lo = g.offset_y;
-    if (g.offset_y + g.height > hi) hi = g.offset_y + g.height;
+  struct Ext {
+    const esphome::font::Font *f;
+    int lo, hi;
+  };
+  static Ext cache[8];
+  static int ncache = 0;
+  int k = 0;
+  while (k < ncache && cache[k].f != f) k++;
+  int lo, hi;
+  if (k < ncache) {
+    lo = cache[k].lo;
+    hi = cache[k].hi;
+  } else {
+    lo = 0;
+    hi = f->get_height();
+    for (const auto &g : f->get_glyphs()) {
+      if (g.offset_y < lo) lo = g.offset_y;
+      if (g.offset_y + g.height > hi) hi = g.offset_y + g.height;
+    }
+    if (ncache < 8) cache[ncache++] = Ext{f, lo, hi};
   }
   const int ys = y - f->get_height() / 2;  // Display::get_text_bounds, CENTER_VERTICAL
   return ys + hi > y0 && ys + lo < y0 + 60;
@@ -233,8 +262,8 @@ inline bool text_in_strip(esphome::font::Font *f, int y, int y0) {
 
 // True when the analog design shows an animated sky right now.
 inline bool analog_animated() {
-  if (look.design == 4) return look.has_weather;  // 3-5 (static night sky otherwise)
-  return (look.design == 1 || look.design == 5) && look.around == 0 && look.has_weather;
+  // (3-5 without weather data shows a static night sky)
+  return look.has_weather && analog::design_uses_sky(look.design, look.around, look.has_weather);
 }
 
 // The analog face context of the current look. page_analog renders with it
@@ -255,7 +284,6 @@ inline analog::Ctx analog_ctx() {
   return ctx;
 }
 
-static const char *DAY_NAMES[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
-static const char *DAY_NAMES_UP[7] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+inline constexpr const char *DAY_NAMES[7] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
 
 }  // namespace clockui
