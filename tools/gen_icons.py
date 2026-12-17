@@ -37,10 +37,10 @@ def parse_path_d(d):
 
     def next_num():
         nonlocal pos
-        while pos < len(toks) and not re.match(r'^[-+]?(?:\d*\.\d+|\d+)', toks[pos]):
-            pos += 1  # skip separators like commas
         if pos >= len(toks):
             raise ValueError('truncated path: expected number')
+        if at_cmd():
+            raise ValueError(f'malformed path: expected number, got command {toks[pos]!r} at token {pos}')
         v = float(toks[pos])
         pos += 1
         return v
@@ -292,24 +292,26 @@ def rasterise(subpaths, size):
                 w += d
                 if idx + 1 < len(xs) and w != 0 and xs[idx + 1][0] > x:
                     intervals.append((x, xs[idx + 1][0]))
-            ii = 0
             for i in range(4):
+                ii = 0
                 for px in range(size):
                     sxx = px + (i + 0.5) / 4.0
                     while ii < len(intervals) and intervals[ii][1] <= sxx:
                         ii += 1
                     if ii < len(intervals) and intervals[ii][0] <= sxx:
                         alpha[py * size + px] += 1
-    # pack 2 px per byte, high nibble first
-    out = bytearray((size * size + 1) // 2)
-    for p in range(size * size):
-        a = (alpha[p] * 15 + 8) // 16
-        if a > 15:
-            a = 15
-        if p & 1:
-            out[p >> 1] |= a
-        else:
-            out[p >> 1] = a << 4
+    # pack 2 px per byte, high nibble first, rows of (size + 1) // 2 bytes (as icons.h reads them)
+    stride = (size + 1) // 2
+    out = bytearray(stride * size)
+    for py in range(size):
+        for px in range(size):
+            a = (alpha[py * size + px] * 15 + 8) // 16
+            if a > 15:
+                a = 15
+            if px & 1:
+                out[py * stride + (px >> 1)] |= a
+            else:
+                out[py * stride + (px >> 1)] = a << 4
     return bytes(out), alpha
 
 
@@ -357,7 +359,8 @@ def main():
                 ink = sum(1 for a in alpha if a > 0)
                 report.append((cond, fill, 100.0 * ink / (size * size)))
         table.append(row)
-    total = sum(len(b) for b in blobs)
+    blob = b''.join(blobs)
+    total = len(blob)
 
     # ---- C header
     out = []
@@ -375,7 +378,7 @@ def main():
     out.append('//  8 snowy-rainy     9 hail            10 lightning         11 lightning-rainy')
     out.append('// 12 windy           13 exceptional')
     out.append('struct IconSlice {')
-    out.append('  const uint8_t *data;  // 4-bit alpha: pixel (x,y) = data[(y*w+x)>>1], high nibble = even x')
+    out.append('  const uint8_t *data;  // 4-bit alpha: pixel (x,y) = data[y*((w+1)/2) + (x>>1)], high nibble = even x')
     out.append('  uint8_t size;         // width = height in px')
     out.append('};')
     out.append('')
@@ -386,9 +389,9 @@ def main():
     out.append('extern const uint16_t kColor[14];')
     out.append('')
     out.append('namespace impl {')
-    out.append(f'static const uint8_t kBlob[{total}] = {{')
+    out.append(f'inline constexpr uint8_t kBlob[{total}] = {{')
     for i in range(0, total, 20):
-        out.append('  ' + ','.join('0x%02x' % b for b in blobs_concat(blobs)[i:i + 20]) + ',')
+        out.append('  ' + ','.join('0x%02x' % b for b in blob[i:i + 20]) + ',')
     out.append('};')
     out.append('')
     out.append('}  // namespace impl')
@@ -414,32 +417,46 @@ def main():
     out.append('};')
     out.append('')
     out.append('}  // namespace icons')
-    open(OUT, 'w').write('\n'.join(out) + '\n')
 
-    # ---- ASCII preview
-    os.makedirs(os.path.dirname(PREVIEW), exist_ok=True)
+    # ---- ASCII preview (coverage 0..16 scaled onto the ramp)
     chars = ' .:-+*#'
-    with open(PREVIEW, 'w') as f:
-        for cond, fill, d in icons:
-            subs = parse_path_d(d)
-            data, alpha = rasterise(subs, 64)
-            f.write(f'=== {cond}  {fill}  (64px)\n')
-            for py in range(64):
-                f.write(''.join(chars[alpha[py * 64 + px]] for px in range(64)) + '\n')
-            data28, alpha28 = rasterise(subs, 28)
-            f.write(f'--- {cond} (28px)\n')
-            for py in range(28):
-                f.write(''.join(chars[alpha28[py * 28 + px]] for px in range(28)) + '\n')
-            f.write('\n')
+
+    def ramp(a):
+        return chars[(a * (len(chars) - 1) + 8) // 16]
+
+    pv = []
+    for cond, fill, d in icons:
+        subs = parse_path_d(d)
+        data, alpha = rasterise(subs, 64)
+        pv.append(f'=== {cond}  {fill}  (64px)\n')
+        for py in range(64):
+            pv.append(''.join(ramp(alpha[py * 64 + px]) for px in range(64)) + '\n')
+        data28, alpha28 = rasterise(subs, 28)
+        pv.append(f'--- {cond} (28px)\n')
+        for py in range(28):
+            pv.append(''.join(ramp(alpha28[py * 28 + px]) for px in range(28)) + '\n')
+        pv.append('\n')
+
+    # everything built: write both to temp files beside their targets, then
+    # move them into place (a failed write leaves both old files untouched)
+    os.makedirs(os.path.dirname(PREVIEW), exist_ok=True)
+    tmp_out, tmp_pv = OUT + '.tmp', PREVIEW + '.tmp'
+    try:
+        with open(tmp_out, 'w') as f:
+            f.write('\n'.join(out) + '\n')
+        with open(tmp_pv, 'w') as f:
+            f.write(''.join(pv))
+        os.replace(tmp_out, OUT)
+        os.replace(tmp_pv, PREVIEW)
+    finally:
+        for t in (tmp_out, tmp_pv):
+            if os.path.exists(t):
+                os.remove(t)
 
     print(f'wrote {OUT} ({os.path.getsize(OUT)} bytes, {total} bytes of pixel data)')
     print(f'wrote {PREVIEW}')
     for cond, fill, cov in report:
         print(f'  {cond:16s} {fill}  ink {cov:5.1f}%')
-
-
-def blobs_concat(blobs):
-    return b''.join(blobs)
 
 
 if __name__ == '__main__':
