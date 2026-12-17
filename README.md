@@ -47,9 +47,11 @@ uv tool run --from 'esphome==2026.11.3' esphome compile sd-pro-clock.yaml
 
 ### secrets.yaml
 
-Create `secrets.yaml` next to the YAML files with these keys:
+Copy `secrets.example.yaml` to `secrets.yaml` (gitignored) and replace every
+value:
 
-- `api_key`: Home Assistant API encryption key (also used for OTA)
+- `api_key`: Home Assistant API encryption key (also used for OTA);
+  `openssl rand -base64 32`
 - `ap_password`: password of the fallback access point "SD-Pro-Clock"
 - `display_key`: initial password of the settings page and the SD_PRO API
 

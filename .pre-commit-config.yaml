@@ -1,0 +1,8 @@
+# Secret scanning before every commit. Set up once per clone:
+#   uv tool install pre-commit && pre-commit install
+# The hook scans the staged changes with gitleaks (default rules).
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
