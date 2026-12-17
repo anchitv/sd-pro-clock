@@ -1,0 +1,47 @@
+sd-pro-clock is licensed under the Apache License 2.0 (see LICENSE).
+
+SD Pro Clock: third-party notices
+=================================
+
+This project includes or uses the following third-party works. Their licences
+are their own; they do not set the licence of the rest of the project.
+
+
+TJpgDec (Tiny JPEG Decompressor) R0.03
+--------------------------------------
+Files: tjpgd/tjpgd.c, tjpgd/tjpgd.h, tjpgd/tjpgdcnf.h
+Author: ChaN (http://elm-chan.org/fsw/tjpgd/)
+Licence (from tjpgd/tjpgd.c, reproduced as the licence requires):
+
+  TJpgDec - Tiny JPEG Decompressor R0.03                      (C)ChaN, 2021
+
+  The TJpgDec is a generic JPEG decompressor module for tiny embedded systems.
+  This is a free software that opened for education, research and commercial
+   developments under license policy of following terms.
+
+   Copyright (C) 2021, ChaN, all right reserved.
+
+  * The TJpgDec module is a free software and there is NO WARRANTY.
+  * No restriction on use. You can use, modify and redistribute it for
+    personal, non-profit or commercial products UNDER YOUR RESPONSIBILITY.
+  * Redistributions of source code must retain the above copyright notice.
+
+
+Material Design Icons
+---------------------
+Files: icons_data.h (14 weather icons rasterised by tools/gen_icons.py from the
+paths in previews/weather-icons.html)
+Source: Material Design Icons by Pictogrammers (https://pictogrammers.com/library/mdi/)
+Licence: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0);
+see https://pictogrammers.com/docs/general/license/
+
+
+Roboto font
+-----------
+Not stored in this repository: ESPHome downloads it from Google Fonts at build
+time (the gfonts://Roboto entries in sd-pro-clock.yaml) and embeds the
+rasterised glyphs in the firmware.
+Copyright 2011 The Roboto Project Authors (https://github.com/googlefonts/roboto-classic)
+Licence: SIL Open Font License 1.1 (https://openfontlicense.org), as declared by
+Google Fonts' metadata for Roboto (google/fonts, ofl/roboto/METADATA.pb, checked
+2026-12-17). Older Roboto releases were distributed under the Apache License 2.0.
