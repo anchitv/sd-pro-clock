@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SD Pro Clock settings</title>
+<link rel="icon" href="data:,">
 <style>
 /* SD Pro Clock settings page — one self-contained stylesheet.
    Adapted from previews/settings-page.html: the duplicated .light/.dark section sets are
@@ -289,10 +290,11 @@ fieldset:disabled *{cursor:not-allowed}
 .signin .mark{width:40px;height:40px;border-radius:10px}
 .signin .mark .ic{width:24px;height:24px}
 .signin h1{font-size:var(--fs-xl);font-weight:600;line-height:1.25;text-wrap:balance}
-.signin .sub-id{margin-top:var(--sp-1);color:var(--muted)}
 .signin form{display:flex;flex-direction:column;gap:var(--sp-4)}
 .recover{display:flex;flex-direction:column;gap:var(--sp-1)}
 .recover .hint{padding-left:calc(18px + var(--sp-2))}
+/* Loading state: shown until the session probe decides between sign-in and the app */
+#loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;gap:var(--sp-3);background:var(--bg);color:var(--muted)}
 
 @media (prefers-reduced-motion:no-preference){
   .btn,.icon-btn,.nav button{transition:background-color .15s ease-out,transform .15s ease-out}
@@ -321,7 +323,7 @@ fieldset:disabled *{cursor:not-allowed}
 <section class="card" data-card="1" aria-labelledby="h1">
   <header class="card-h"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-activity"/></svg><h2 id="h1">Status</h2></header>
   <div class="body-stack">
-    <p class="msg" data-err hidden></p>
+    <p class="msg" data-err role="alert" hidden></p>
     <dl class="kv">
       <div><dt>Device name</dt><dd data-st="name">—</dd></div>
       <div><dt>IP address</dt><dd class="tnum" data-st="ip">—</dd></div>
@@ -339,19 +341,19 @@ fieldset:disabled *{cursor:not-allowed}
 <section class="card" data-card="2" aria-labelledby="h2">
   <header class="card-h"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-wifi"/></svg><h2 id="h2">Wi-Fi</h2></header>
   <div class="body-stack">
-    <p class="msg" data-err hidden></p>
-    <div class="cur-net"><strong data-wifi="ssid">—</strong><svg class="bars" viewBox="0 0 18 14" role="img" aria-label="Signal" data-wifi="bars"><rect x="0" y="10" width="3" height="4" rx="1"/><rect x="5" y="7" width="3" height="7" rx="1"/><rect x="10" y="4" width="3" height="10" rx="1"/><rect x="15" y="1" width="3" height="13" rx="1"/></svg><span class="muted tnum" data-wifi="dbm"></span><span class="ok">Connected</span></div>
+    <p class="msg" data-err role="alert" hidden></p>
+    <div class="cur-net"><strong data-wifi="ssid">—</strong><svg class="bars" viewBox="0 0 18 14" role="img" aria-label="Signal" data-wifi="bars"><rect x="0" y="10" width="3" height="4" rx="1"/><rect x="5" y="7" width="3" height="7" rx="1"/><rect x="10" y="4" width="3" height="10" rx="1"/><rect x="15" y="1" width="3" height="13" rx="1"/></svg><span class="muted tnum" data-wifi="dbm"></span><span class="muted" data-wifi="conn"></span></div>
     <div class="btns"><button type="button" class="btn " data-wifi-open aria-expanded="false"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg><span class="lb">Change network</span></button></div>
     <div class="panel" data-wifi-panel hidden>
       <div class="panel-h"><h3 class="h3">Available networks</h3><button type="button" class="btn sm" data-rescan><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg><span class="lb">Scan again</span></button></div>
       <p class="hint" data-scanstate hidden>Scanning… this takes a few seconds.</p>
       <div class="nets" data-scan aria-hidden="true"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
-      <p class="msg" data-scan-err hidden></p>
+      <p class="msg" data-scan-err role="alert" hidden></p>
       <fieldset class="nets" data-nets hidden><legend class="vh">Available networks</legend></fieldset>
       <div class="join" data-joinbox hidden>
         <div class="field" data-pwfield><label class="lbl" for="wpw">Password for <span data-ssid></span></label>
           <div class="pw"><input class="input" id="wpw" type="password" autocomplete="off"><button type="button" class="icon-btn" data-reveal="#wpw" data-show="Show password" data-hide="Hide password" aria-label="Show password" aria-pressed="false"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-eye"/></svg></button></div></div>
-        <p class="msg" data-join-err hidden></p>
+        <p class="msg" data-join-err role="alert" hidden></p>
         <div class="note warn"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-alert"/></svg><p>The clock restarts and joins the new network. If it fails, it opens the SD-Pro-Clock hotspot — connect to it to try again.</p></div>
         <div class="btns"><button type="button" class="btn primary" data-join><span class="lb">Join network</span></button><button type="button" class="btn " data-wifi-cancel><span class="lb">Cancel</span></button></div>
       </div>
@@ -369,9 +371,9 @@ fieldset:disabled *{cursor:not-allowed}
 </section>
 
 <section class="card" data-card="3" aria-labelledby="h3" data-live>
-  <header class="card-h"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-sun"/></svg><h2 id="h3">Display</h2><span class="saved" aria-hidden="true"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-check"/></svg>Saved</span></header>
+  <header class="card-h"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-sun"/></svg><h2 id="h3">Display</h2><span class="saved" role="status" aria-live="polite"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-check"/></svg><span data-saved-text></span></span></header>
   <div class="body-stack">
-    <p class="msg" data-err hidden></p>
+    <p class="msg" data-err role="alert" hidden></p>
     <div class="row"><label class="lbl" for="bright">Brightness</label>
       <!-- max tracks webui_logic::kBrightnessCap (owner cap 2026-12-15); the server validates + enforces the same cap -->
       <div class="range"><input type="range" id="bright" min="0" max="80" value="70" data-set="brightness"><output for="bright">70%</output></div></div>
@@ -395,9 +397,9 @@ fieldset:disabled *{cursor:not-allowed}
 </section>
 
 <section class="card" data-card="4" aria-labelledby="h4" data-live>
-  <header class="card-h"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-droplet"/></svg><h2 id="h4">Appearance</h2><span class="saved" aria-hidden="true"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-check"/></svg>Saved</span></header>
+  <header class="card-h"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-droplet"/></svg><h2 id="h4">Appearance</h2><span class="saved" role="status" aria-live="polite"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-check"/></svg><span data-saved-text></span></span></header>
   <div class="body-stack">
-    <p class="msg" data-err hidden></p>
+    <p class="msg" data-err role="alert" hidden></p>
     <div class="opt" data-g="face">
       <h3 class="h3" id="h-face">Clock face</h3>
       <div class="select"><select id="face" aria-labelledby="h-face" data-set-face><option value="0">Digital</option><option value="1">Analog</option><option value="2">Weather</option><option value="3" selected>Cycle</option><option value="4">Dashboard</option></select><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-chevron-down"/></svg></div>
@@ -471,7 +473,7 @@ fieldset:disabled *{cursor:not-allowed}
 
     <div class="sub opt" data-g="anim"><h3 class="h3">Animation</h3>
       <div class="row"><label class="lbl" for="ap-fps">Frame rate</label><div class="select"><select id="ap-fps" data-set-fps><option value="1">1 fps</option><option value="2">2 fps</option><option value="3">3 fps</option><option value="4">4 fps</option><option value="8" selected>8 fps</option></select><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-chevron-down"/></svg></div></div>
-      <div class="sw-row"><div class="sw-text"><label class="lbl" for="ap-low">Lower rate at night</label><p class="hint">1 fps between <span class="tnum" data-hint-from>22:00</span> and <span class="tnum" data-hint-to>07:00</span>, the night-dimming hours in Display.</p></div>
+      <div class="sw-row"><div class="sw-text"><label class="lbl" for="ap-low">Lower rate at night</label><p class="hint"><span data-hint-on>1 fps between <span class="tnum" data-hint-from>22:00</span> and <span class="tnum" data-hint-to>07:00</span>, the night-dimming hours in Display.</span><span data-hint-off hidden>Only while Night dimming is on in Display: 1 fps during the night-dimming hours.</span></p></div>
       <input type="checkbox" role="switch" class="switch" id="ap-low" checked data-set-night-rate></div>
       <div class="sw-row"><div class="sw-text"><label class="lbl" for="ap-pau">Pause animation when the backlight is off or below 10%</label></div>
       <input type="checkbox" role="switch" class="switch" id="ap-pau" checked data-set-pause></div></div>
@@ -483,7 +485,7 @@ fieldset:disabled *{cursor:not-allowed}
 <section class="card" data-card="5" aria-labelledby="h5">
   <header class="card-h"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-cloud"/></svg><h2 id="h5">Weather</h2></header>
   <div class="body-stack">
-    <p class="msg" data-err hidden></p>
+    <p class="msg" data-err role="alert" hidden></p>
     <div class="row top"><label class="lbl" for="ent">Weather entity</label>
       <div class="ctl"><div class="ro"><input class="input mono" id="ent" value="—" readonly aria-describedby="entn"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-lock"/></svg></div>
       <p class="hint" id="entn">Set in the clock’s config; change it in ESPHome.</p></div></div>
@@ -507,7 +509,7 @@ fieldset:disabled *{cursor:not-allowed}
         <input class="input" id="pw-new" type="password" autocomplete="new-password" aria-describedby="rule" data-pw-new>
         <p class="msg" data-new-msg role="alert" hidden></p>
         <div class="meter-row"><span class="muted">Strength</span><span class="meter" data-level="0" aria-hidden="true"><i></i><i></i><i></i><i></i></span><output>Not set</output></div>
-        <p class="hint" id="rule">8–64 characters (accented letters and emoji count as 2–4); not <code>@</code> <code>:</code> <code>/</code> or spaces, because Home Assistant’s GeekMagic host uses <code>admin:password@ip</code></p>
+        <p class="hint" id="rule">8–64 characters: plain letters, digits and symbols (no spaces, accents or emoji); not <code>@</code> <code>:</code> <code>/</code> <code>#</code> <code>?</code> or <code>%</code>, because Home Assistant’s GeekMagic host uses <code>admin:password@ip</code></p>
       </div></div>
     <div class="row top"><label class="lbl" for="pw-conf">Confirm new password</label>
       <div class="ctl"><input class="input" id="pw-conf" type="password" autocomplete="new-password" data-pw-conf>
@@ -522,12 +524,13 @@ fieldset:disabled *{cursor:not-allowed}
       <button type="button" class="btn icon" data-host-reveal aria-pressed="false" aria-label="Show password in host"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-eye"/></svg></button>
       <button type="button" class="btn " data-host-copy><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-copy"/></svg><span class="lb">Copy</span></button>
     </div>
+    <p class="hint" data-host-msg role="alert" hidden></p>
     <p class="hint">Use this as the host in Home Assistant’s GeekMagic integration.</p>
   </div>
   <div class="sub">
     <div class="action-row"><p>Ends every signed-in session, including this one.</p>
       <button type="button" class="btn " data-logout-all><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-log-out"/></svg><span class="lb">Sign out everywhere</span></button></div>
-    <p class="msg" data-sec-err hidden></p>
+    <p class="msg" data-sec-err role="alert" hidden></p>
   </div>
   <div class="note"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-info"/></svg><p>Forgot it? Use ‘Show the password on the clock’ on the sign-in page, or Reset web password in Home Assistant.</p></div></div>
 </section>
@@ -535,7 +538,7 @@ fieldset:disabled *{cursor:not-allowed}
 <section class="card" data-card="7" aria-labelledby="h7">
   <header class="card-h"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-cpu"/></svg><h2 id="h7">System</h2></header>
   <div class="body-stack">
-    <p class="msg" data-err hidden></p>
+    <p class="msg" data-err role="alert" hidden></p>
     <div class="action-row"><p>The clock goes offline for a moment, then comes back.</p>
       <button type="button" class="btn " data-restart><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-power"/></svg><span class="lb">Restart</span></button></div>
     <div class="sub">
@@ -547,7 +550,7 @@ fieldset:disabled *{cursor:not-allowed}
         <span class="fname">No file chosen</span>
         <button type="button" class="btn " data-restore-go disabled><span class="lb">Restore</span></button>
       </div>
-      <p class="msg" data-restore-err hidden></p>
+      <p class="msg" data-restore-err role="alert" hidden></p>
     </div>
     <div class="sub">
       <div class="action-row"><div><h3 class="h3">Reset settings to defaults</h3><p class="hint">Every setting goes back to its default. Download a backup first if you want to keep them.</p></div>
@@ -565,7 +568,7 @@ fieldset:disabled *{cursor:not-allowed}
         <button type="button" class="btn " data-fw-go disabled><span class="lb">Upload and install</span></button>
       </div>
       <div class="bar" data-fw-prog hidden><i style="width:0%"></i></div>
-      <p class="msg" data-fw-err hidden></p>
+      <p class="msg" data-fw-err role="alert" hidden></p>
       <p class="hint">Only upload firmware built for this clock. Or update from Home Assistant’s ESPHome add-on as now — ESPHome updates keep working.</p>
     </div>
   </div>
@@ -580,7 +583,7 @@ fieldset:disabled *{cursor:not-allowed}
     <div>
       <span class="mark"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-clock"/></svg></span>
     </div>
-    <div><h1>Sign in to SD Pro Clock</h1><p class="sub-id tnum" data-si-ip></p></div>
+    <div><h1>Sign in to SD Pro Clock</h1></div>
     <form novalidate data-si-form>
       <div class="field"><label class="lbl" for="si-user">Username</label>
         <div class="ro"><input class="input" id="si-user" value="admin" readonly autocomplete="username"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-lock"/></svg></div></div>
@@ -595,6 +598,7 @@ fieldset:disabled *{cursor:not-allowed}
     </div>
   </main>
 </div>
+<div id="loading" role="status"><span class="mark"><svg class="ic " aria-hidden="true" focusable="false"><use href="#i-clock"/></svg></span><span>Loading settings…</span></div>
 <script>
 /* Sky and fun-background renderer (previews/src/sky/engine.js as inlined in the approved preview). */
 'use strict';
@@ -632,9 +636,7 @@ function keyInterp(keys, x) { // keys: [[x, value...]] numeric or colour arrays
   return keys[keys.length - 1].slice(1);
 }
 
-/* ---------- flash tables (generated here = "build time") ---------- */
-const FLASH = {};   // name -> bytes as stored on the device
-function flash(name, bytes, arr) { FLASH[name] = bytes; return arr; }
+/* ---------- tables (generated here = "build time") ---------- */
 
 function perlinTile(w, h, cell, seed) {
   const gw = Math.max(1, Math.round(w / cell)), gh = Math.max(1, Math.round(h / cell));
@@ -665,7 +667,7 @@ function fbm(w, h, octs, seed) { // octs: [cell, amp, billow]
 /* T1: cumulus texture 256x128, byte = density(4 bits) << 4 | sun-light(4 bits).
    Light is baked by marching toward a sun on the right of the screen (+u, -v). */
 const T1W = 256, T1H = 128;
-const T1 = flash('T1 cloud 256x128 (density4|light4)', T1W * T1H, new Uint8Array(T1W * T1H));
+const T1 = new Uint8Array(T1W * T1H);
 (function () {
   const e = equalise(fbm(T1W, T1H, [[64, 1, 0], [32, .55, 0], [16, .36, 1], [8, .2, 1], [4, .11, 1], [2, .05, 0]], 11));
   const dx = 0.92, dy = -0.40;
@@ -684,7 +686,7 @@ const T1 = flash('T1 cloud 256x128 (density4|light4)', T1W * T1H, new Uint8Array
 
 /* T2: general fBm 128x128, 8-bit (stratus scud, fog, cirrus, nebula, water, aurora rays). */
 const T2W = 128, T2H = 128;
-const T2 = flash('T2 fBm 128x128 8-bit', T2W * T2H, new Uint8Array(T2W * T2H));
+const T2 = new Uint8Array(T2W * T2H);
 (function () {
   const e = equalise(fbm(T2W, T2H, [[32, 1, 0], [16, .5, 0], [8, .28, 0], [4, .15, 0], [2, .07, 0]], 501));
   for (let i = 0; i < e.length; i++) T2[i] = clamp(Math.floor(e[i] * 256 + ((ihash(i + 7) & 255) / 256 - 0.5) * 0.8), 0, 255);
@@ -693,7 +695,7 @@ const T2 = flash('T2 fBm 128x128 8-bit', T2W * T2H, new Uint8Array(T2W * T2H));
 /* RAIN: 128x64 streak tile. byte = streak id (7 bits, even) | tail bit.
    Density is chosen per condition by an id threshold (RMAP). */
 const RW = 128, RH = 64;
-const RAIN = flash('RAIN streak tile 128x64', RW * RH, new Uint8Array(RW * RH));
+const RAIN = new Uint8Array(RW * RH);
 (function () {
   const R = mulberry(77);
   for (let s = 0; s < 230; s++) {
@@ -705,20 +707,19 @@ const RAIN = flash('RAIN streak tile 128x64', RW * RH, new Uint8Array(RW * RH));
   }
 })();
 
-const SIN = flash('SIN 256 x int8', 256, new Int8Array(256));
+const SIN = new Int8Array(256);
 for (let i = 0; i < 256; i++) SIN[i] = Math.round(127 * Math.sin(i * Math.PI / 128));
 
 /* Star list: x, y, magnitude, twinkle phase (4 bytes each). */
 const NSTAR = 170;
 const STX = new Uint8Array(NSTAR), STY = new Uint8Array(NSTAR), STM = new Uint8Array(NSTAR), STP = new Uint8Array(NSTAR);
-flash('star list 170 x 4 B', NSTAR * 4, null);
 (function () {
   const R = mulberry(4242);
   for (let i = 0; i < NSTAR; i++) { STX[i] = Math.floor(R() * 240); STY[i] = Math.floor(Math.pow(R(), 1.35) * 236); STM[i] = Math.floor(40 + Math.pow(R(), 3.2) * 215); STP[i] = Math.floor(R() * 256); }
 })();
 
 /* Sun sprite 31x31 alpha (disc r=5.6 with AA limb + short bloom). */
-const SUNA = flash('sun sprite 31x31 alpha', 961, new Uint8Array(961));
+const SUNA = new Uint8Array(961);
 for (let y = 0; y < 31; y++) for (let x = 0; x < 31; x++) {
   const r = Math.hypot(x - 15, y - 15);
   const disc = clamp(5.9 - r, 0, 1), bloom = 0.75 * Math.exp(-Math.pow(Math.max(0, r - 5) / 3.2, 2)) + 0.25 * Math.exp(-Math.max(0, r - 5) / 5);
@@ -726,7 +727,6 @@ for (let y = 0; y < 31; y++) for (let x = 0; x < 31; x++) {
 }
 /* Moon sprite 19x19: luminance + alpha (waxing gibbous, maria from T2). */
 const MOONL = new Uint8Array(361), MOONA = new Uint8Array(361);
-flash('moon sprite 19x19 lum+alpha', 722, null);
 for (let y = 0; y < 19; y++) for (let x = 0; x < 19; x++) {
   const dx = (x - 9) / 8.2, dy = (y - 9) / 8.2, r = Math.hypot(dx, dy), i = y * 19 + x;
   const a = clamp((1 - r) * 8.2 + 0.5, 0, 1);
@@ -1022,17 +1022,8 @@ function stampHail(buf, y0, tms, c) {
   }
 }
 
-const SKY_OPS = {   // hand-counted inner-loop ops (incl. store + loop step), lookups per pixel
-  clear: { inner: 12, lk: 3, flash: ['SIN 256 x int8', 'star list 170 x 4 B', 'sun sprite 31x31 alpha', 'moon sprite 19x19 lum+alpha'], ram: 2048 },
-  cloud: { inner: 18, lk: 5, flash: ['T1 cloud 256x128 (density4|light4)', 'SIN 256 x int8', 'star list 170 x 4 B', 'sun sprite 31x31 alpha'], ram: 2048 + 256 },
-  cirrus: { inner: 18, lk: 5, flash: ['T2 fBm 128x128 8-bit', 'SIN 256 x int8', 'star list 170 x 4 B', 'sun sprite 31x31 alpha'], ram: 2048 + 256 },
-  stratus: { inner: 16, lk: 4, flash: ['T1 cloud 256x128 (density4|light4)', 'T2 fBm 128x128 8-bit'], ram: 256 },
-  rain: { inner: 14, lk: 5, flash: ['T1 cloud 256x128 (density4|light4)', 'RAIN streak tile 128x64'], ram: 512 },
-  fog: { inner: 15, lk: 3, flash: ['T2 fBm 128x128 8-bit', 'sun sprite 31x31 alpha'], ram: 0 },
-};
-
 function setupSky(cond, el, tms, frameMs) {
-  const K = skyKey(el), F = { L: LV_A, gsh: 6, jk: 12, sprites: [], kind: 'clear', extra: '' };
+  const K = skyKey(el), F = { L: LV_A, gsh: 6, jk: 12, sprites: [] };
   const L = F.L; FR.fla = 0; FR.hc = K.h; HZ.fill(0); ROWA.fill(0);
   const [sx, sy] = sunPos(el), [mx, my] = moonPos(el);
   const sunUp = el > -0.8;
@@ -1051,7 +1042,7 @@ function setupSky(cond, el, tms, frameMs) {
     for (let k = 0; k < 16; k++) setLevel(L, k, gcol, k / 15, 0, 0);
     if (moonGlow) { F.gx = mx; F.gy = my; buildGL(5, 16, 0, (r) => 0.36 * Math.exp(-(r * r) / 900) + 0.22 * Math.exp(-r / 22), F.jk); F.gsh = 5; }
     else buildGL(6, 16, 0, glowFn, F.jk);
-    F.kernel = kClear(F); F.kind = 'clear';
+    F.kernel = kClear(F);
     if (starVis > 4) F.sprites.push((b, y0) => stampStars(b, y0, tms, starVis, moonGlow ? (x, y) => { const d = (x - mx) * (x - mx) + (y - my) * (y - my); return d < 400 ? 0 : d < 2500 ? 120 : 256; } : null));
     if (cond === 'clear-night') { const day = smooth(-6, 4, el); F.sprites.push((b, y0) => stampMoon(b, y0, mx, my, mix([255, 246, 225], [235, 240, 250], day), Math.round(256 * (1 - day * 0.55)))); }
     if (cond === 'sunny' && sunUp) F.sprites.push((b, y0) => stampSun(b, y0, sx, sy, sunCol, 256, null));
@@ -1075,7 +1066,7 @@ function setupSky(cond, el, tms, frameMs) {
       }
       F.P1 = plane(T1W, T1H, 0.55, 0.42, 480, (tms * 0.0024) % T1W, 0, 0);
       F.edge0 = edge0 << 2;
-      F.kernel = kCloud(F, T1, 255); F.kind = 'cloud';
+      F.kernel = kCloud(F, T1, 255);
       const vis = cloudVis(F, T1, 255);
       if (starVis > 4) F.sprites.push((b, y0) => stampStars(b, y0, tms, starVis, vis));
       if (sunUp) F.sprites.push((b, y0) => stampSun(b, y0, sx, sy, sunCol, 256, vis));
@@ -1085,7 +1076,7 @@ function setupSky(cond, el, tms, frameMs) {
       for (let t = 0; t < 256; t++) { const c = smooth(0.42, 1.0, t / 255); LC[t] = c < 0.05 ? 0 : (NG + Math.min(7, Math.floor(c * 8))) << 2; }
       F.P1 = plane(T2W, T2H, 0.3, 1.5, 520, (tms * 0.0105) % T2W, 0, 0.45);
       F.edge0 = -1;
-      F.kernel = kCloud(F, T2, 127); F.kind = 'cirrus';
+      F.kernel = kCloud(F, T2, 127);
       const vis = cloudVis(F, T2, 127);
       if (starVis > 4) F.sprites.push((b, y0) => stampStars(b, y0, tms, starVis, vis));
       if (sunUp) F.sprites.push((b, y0) => stampSun(b, y0, sx, sy, sunCol, 256, null));
@@ -1099,7 +1090,7 @@ function setupSky(cond, el, tms, frameMs) {
     setRows(ROWA, (t) => 256 * (0.34 + 0.6 * Math.pow(t, 1.25)));
     F.P1 = plane(T2W, T2H, 0.45, 0.30, 520, (tms * 0.0016) % T2W, 0, 0);
     F.P2 = plane(T2W, T2H, 0.7, 0.45, 520, 40 - (tms * 0.0011) % T2W, 17, 0);
-    F.kernel = kFog(F); F.kind = 'fog';
+    F.kernel = kFog(F);
     if (sunUp) F.sprites.push((b, y0) => stampSun(b, y0, sx, sy, mix(sunCol, fogC, 0.25), 70, null));
   } else if (ovc && ovc.cov2 !== undefined) {   // two-layer overcast family
     const cl = overcastCol(hex(ovc.L), el, K), cd = overcastCol(hex(ovc.D), el, K), hzc = overcastCol(hex(ovc.hz), el, K);
@@ -1114,14 +1105,13 @@ function setupSky(cond, el, tms, frameMs) {
     }
     F.P1 = plane(T1W, T1H, 0.42, 0.36, 480, (tms * 0.001 * ovc.v1) % T1W, 0, 0);
     F.P2 = plane(T2W, T2H, 0.5, 0.42, 480, ((tms * 0.001 * ovc.v2) % T2W + T2W) % T2W, 31, 0);
-    F.kernel = kStratus(F); F.kind = 'stratus';
-    if (cond === 'snowy') { const c = overcastCol(hex('#f6f9fc'), el, K).map(v => Math.min(255, v * 1.12 + 10)); F.sprites.push((b, y0) => stampSnow(b, y0, tms, 110, c)); F.extra = '+ ~110 flakes stamped (~400 px)'; }
-    if (cond === 'hail') { const c = overcastCol(hex('#eef4f7'), el, K).map(v => Math.min(255, v * 1.15 + 14)); F.sprites.push((b, y0) => stampHail(b, y0, tms, c)); F.extra = '+ 70 pellets stamped (~300 px)'; }
+    F.kernel = kStratus(F);
+    if (cond === 'snowy') { const c = overcastCol(hex('#f6f9fc'), el, K).map(v => Math.min(255, v * 1.12 + 10)); F.sprites.push((b, y0) => stampSnow(b, y0, tms, 110, c)); }
+    if (cond === 'hail') { const c = overcastCol(hex('#eef4f7'), el, K).map(v => Math.min(255, v * 1.15 + 14)); F.sprites.push((b, y0) => stampHail(b, y0, tms, c)); }
     if (cond === 'exceptional' && el > -2) F.sprites.push((b, y0) => stampSun(b, y0, sx, sy, [196, 70, 30], 150, null));
     if (cond === 'lightning') {
       const fs = flashState(tms, frameMs, 5);
       if (fs) { FR.fla = Math.round(95 * fs.amt); FR.fc = [212, 214, 240]; const segs = makeBolt(fs.seed); F.sprites.push((b, y0) => stampBolt(b, y0, segs, fs.amt)); }
-      F.extra = '+ bolt on flash frames (~300 px)';
     }
   } else if (ovc) {   // rain family: one layer + streak tile
     const cl = overcastCol(hex(ovc.L), el, K), cd = overcastCol(hex(ovc.D), el, K), hzc = overcastCol(hex(ovc.hz), el, K);
@@ -1141,12 +1131,11 @@ function setupSky(cond, el, tms, frameMs) {
     const frame = Math.floor(tms / 125);   // rain tile phase steps with time, decorrelated per frame
     F.roy = (Math.floor(tms * 0.36) + (frame * 13)) & 63; F.rox = (Math.floor(tms * 0.09)) & 127;
     F.P1 = plane(T1W, T1H, 0.4, 0.34, 480, (tms * 0.0018) % T1W, 0, 0);
-    F.kernel = kRain(F); F.kind = 'rain';
-    if (cond === 'snowy-rainy') { const c = mix(cl, [255, 255, 255], 0.7); F.sprites.push((b, y0) => stampSnow(b, y0, tms, 40, c)); F.extra = '+ ~40 flakes stamped'; }
+    F.kernel = kRain(F);
+    if (cond === 'snowy-rainy') { const c = mix(cl, [255, 255, 255], 0.7); F.sprites.push((b, y0) => stampSnow(b, y0, tms, 40, c)); }
     if (cond === 'lightning-rainy') {
       const fs = flashState(tms, frameMs, 9);
       if (fs) { FR.fla = Math.round(95 * fs.amt); FR.fc = [212, 214, 240]; const segs = makeBolt(fs.seed); F.sprites.push((b, y0) => stampBolt(b, y0, segs, fs.amt)); }
-      F.extra = '+ bolt on flash frames (~300 px)';
     }
   }
   return F;
@@ -1158,8 +1147,8 @@ function setupSky(cond, el, tms, frameMs) {
 function fbm1(n, seed, octs) { const R = mulberry(seed), out = new Float32Array(n); for (const [per, amp] of octs) { const k = Math.max(1, Math.round(n / per)), g = Array.from({ length: k }, () => R() * 2 - 1); for (let i = 0; i < n; i++) { const f = i / per, j = Math.floor(f), t = f - j, s = t * t * (3 - 2 * t); out[i] += amp * (g[j % k] + (g[(j + 1) % k] - g[j % k]) * s); } } return out; }
 
 /* 2-1 Aurora */
-const AUR_RIDGE = flash('aurora ridge 240 B', 240, new Uint8Array(240));
-const AUR_PROF = flash('aurora profile 256 B', 256, new Uint8Array(256));
+const AUR_RIDGE = new Uint8Array(240);
+const AUR_PROF = new Uint8Array(256);
 (function () {
   const n = fbm1(240, 3, [[120, 1], [40, .45], [12, .2], [4, .08]]);
   for (let x = 0; x < 240; x++) AUR_RIDGE[x] = Math.round(216 + 11 * n[x] - 6 * Math.sin(x / 240 * Math.PI));
@@ -1213,8 +1202,8 @@ function setupAurora(tms) {
 // note: PROF stores intensity 0..15; LA2 index = intensity | ray << 4; hue comes from the row palette
 
 /* 2-2 Synthwave */
-const SW_RIDGE = flash('synthwave ridge 240 B', 240, new Uint8Array(240));
-const SW_VL = flash('synthwave line AA 4x64 B', 256, new Uint8Array(256));
+const SW_RIDGE = new Uint8Array(240);
+const SW_VL = new Uint8Array(256);
 (function () {
   const n = fbm1(240, 21, [[80, 1], [26, .5], [9, .22]]);
   for (let x = 0; x < 240; x++) { const side = Math.pow(Math.abs(x - 120) / 120, 1.6); SW_RIDGE[x] = Math.round(140 - (3 + side * (24 + 14 * n[x]))); }
@@ -1287,7 +1276,7 @@ function setupSynth(tms) {
 
 /* 2-3 Starfield (nebula + parallax stars + ringed planet sprite) */
 const PLW = 76, PLH = 50;
-const PLANET = flash('planet sprite 76x50 4-bit + 16 colours', PLW * PLH / 2 + 32, new Uint8Array(PLW * PLH));
+const PLANET = new Uint8Array(PLW * PLH);
 const PLPAL = [];
 (function () {
   const cx = 38, cy = 25, R = 17, bg = [5, 6, 14], img = [], tilt = -0.2, ca = Math.cos(tilt), sa = Math.sin(tilt);
@@ -1365,7 +1354,7 @@ function setupStarfield(tms) {
 }
 
 /* 2-4 Candy (soft diagonal ribbons) */
-const CANDY_STR = flash('candy stripe table 256 B', 256, new Uint8Array(256));
+const CANDY_STR = new Uint8Array(256);
 for (let p = 0; p < 256; p++) {
   const h = p >> 6, q = p & 63, n = (ihash(p * 5 + 2) & 255) / 256 - 0.5; let s;
   if (q < 40) s = clamp(Math.floor(3.99 * (1 - Math.sin(q / 40 * Math.PI)) + 0.5 + n * 0.8), 0, 3);   // ribbon shading 0..3
@@ -1419,7 +1408,7 @@ function setupPlasma(tms) {
 }
 
 /* 2-6 Lava lamp (separable Gaussian metaballs) */
-const LAVA_LV = flash('lava field->level 1 KB', 1024, new Uint8Array(1024));
+const LAVA_LV = new Uint8Array(1024);
 for (let f = 0; f < 1024; f++) {
   const n = 0, iso = 150;
   let lv;
@@ -1463,7 +1452,7 @@ function setupLava(tms) {
 }
 
 /* 2-7 Ocean dusk */
-const OC_PW = flash('ocean glitter path 256 B', 256, new Uint8Array(256));
+const OC_PW = new Uint8Array(256);
 for (let i = 0; i < 256; i++) OC_PW[i] = clamp(Math.round(3.4 * Math.exp(-Math.pow((i - 128) / 64, 2) * 1.6)), 0, 3) << 4;
 const LW = new Uint8Array(64);
 function setupOcean(tms) {
@@ -1529,7 +1518,7 @@ function setupOcean(tms) {
 }
 
 /* 2-8 Bokeh */
-const BOK_P = flash('bokeh profiles 3x256 B', 768, new Uint8Array(768));
+const BOK_P = new Uint8Array(768);
 for (let c = 0; c < 3; c++) for (let i = 0; i < 256; i++) {
   const r = Math.sqrt(i / 255), n = 0;
   let v = r < 0.86 ? 0.78 : r < 0.95 ? 0.78 + 0.22 * (r - 0.86) / 0.09 : clamp(1 - (r - 0.95) / 0.05, 0, 1);
@@ -1577,14 +1566,14 @@ function setupBokeh(tms) {
 }
 
 const FUN = [
-  { id: '2-1', name: 'Aurora', setup: setupAurora, ops: { inner: 17, lk: 5, row: 18, flash: ['T2 fBm 128x128 8-bit', 'aurora ridge 240 B', 'aurora profile 256 B', 'SIN 256 x int8', 'star list 170 x 4 B'], ram: 960 + 256 + 720 }, note: 'curtains from a per-frame column table (edge height, ray brightness, ridge) + height profile; stars stamped' },
-  { id: '2-2', name: 'Synthwave', setup: setupSynth, ops: { inner: 14, lk: 4, row: 14, flash: ['synthwave ridge 240 B', 'synthwave line AA 4x64 B', 'SIN 256 x int8', 'star list 170 x 4 B'], ram: 4096 }, note: 'sky: distance-squared sun table with band gaps per row; ground: per-row line coverage + vertical-line AA table' },
-  { id: '2-3', name: 'Starfield', setup: setupStarfield, ops: { inner: 10, lk: 2, row: 16, flash: ['T2 fBm 128x128 8-bit', 'SIN 256 x int8', 'star list 170 x 4 B', 'planet sprite 76x50 4-bit + 16 colours'], ram: 0 }, note: 'nebula from T2; 170 stars in 3 parallax layers; planet is a 4-bit sprite' },
-  { id: '2-4', name: 'Candy', setup: setupCandy, ops: { inner: 7, lk: 2, row: 0, frame: true, flash: ['candy stripe table 256 B', 'SIN 256 x int8'], ram: 1024 }, note: 'one stripe-table lookup per pixel; palette built once per frame (no row work)' },
-  { id: '2-5', name: 'Plasma', setup: setupPlasma, ops: { inner: 13, lk: 3, row: 0, frame: true, flash: ['SIN 256 x int8'], ram: 2048 }, note: 'two sine lookups per pixel + one per row; 64-colour cycling palette built per frame' },
-  { id: '2-6', name: 'Lava lamp', setup: setupLava, ops: { inner: 14, lk: 5, row: 16, flash: ['lava field->level 1 KB'], ram: 1440 + 960 }, note: 'separable Gaussian metaballs: per active blob 1 lookup + 1 multiply + add (about 2.5 blobs active on average)' },
-  { id: '2-7', name: 'Ocean dusk', setup: setupOcean, ops: { inner: 16, lk: 5, row: 16, flash: ['T2 fBm 128x128 8-bit', 'ocean glitter path 256 B'], ram: 2048 + 256 + 64 }, note: 'sky: glow + T2 cloud bands; sea: perspective T2 waves + glitter-path table' },
-  { id: '2-8', name: 'Bokeh', setup: setupBokeh, ops: { inner: 11, lk: 3, row: 16, flash: ['bokeh profiles 3x256 B'], ram: 240 + 256 }, note: '15 discs filled per row span into an index buffer (combine table for overlaps), then one palette pass' },
+  { id: '2-1', name: 'Aurora', setup: setupAurora },
+  { id: '2-2', name: 'Synthwave', setup: setupSynth },
+  { id: '2-3', name: 'Starfield', setup: setupStarfield },
+  { id: '2-4', name: 'Candy', setup: setupCandy },
+  { id: '2-5', name: 'Plasma', setup: setupPlasma },
+  { id: '2-6', name: 'Lava lamp', setup: setupLava },
+  { id: '2-7', name: 'Ocean dusk', setup: setupOcean },
+  { id: '2-8', name: 'Bokeh', setup: setupBokeh },
 ];
 
 /* ---------- rendering ---------- */
@@ -1602,15 +1591,8 @@ function renderSetup(F, out32) {
 function renderSky(cond, el, tms, frameMs, out32) { const F = setupSky(cond, el, tms, frameMs); renderSetup(F, out32); return F; }
 function renderFun(idx, tms, out32) { const F = FUN[idx].setup(tms); renderSetup(F, out32); return F; }
 
-function kb(names) { let s = 0; for (const n of names) s += FLASH[n] || 0; return s / 1024; }
-function rowAmort(n) { return n * 72 / 240; }
-function skyOpsInfo(F) {
-  const o = SKY_OPS[F.kind], row = rowAmort(F.L.n);
-  return { inner: o.inner, row, total: Math.round(o.inner + row), lk: o.lk, flashKB: kb(o.flash), ramKB: (o.ram + F.L.n * 8) / 1024, extra: F.extra || '', NL: F.L.n };
-}
-function funOpsInfo(i) { const o = FUN[i].ops, row = o.frame ? 0.2 : rowAmort(o.row); return { inner: o.inner, row, total: Math.round(o.inner + row), lk: o.lk, flashKB: kb(o.flash), ramKB: o.ram / 1024 }; }
 
-const ENGINE = { W, H, OPT, FLASH, FUN, renderSky, renderFun, skyOpsInfo, funOpsInfo, kb, SKY_OPS, rowAmort };
+const ENGINE = { W, H, OPT, FUN, renderSky, renderFun };
 
 </script>
 <script>
@@ -1881,7 +1863,7 @@ var CF = (function () {
   var DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 
   /* =================== the six faces =================== */
-  var faces = [], before36;
+  var faces = [];
 
   /* 3-1 Bauhaus minimal */
   (function () {
@@ -2108,100 +2090,6 @@ var CF = (function () {
     });
   })();
 
-  /* 3-6 Chronograph-inspired */
-  (function () {
-    var sub6 = [120, 171], sub9 = [69, 120], SR = 24;
-    var black = [24, 26, 30], white = [246, 246, 242], accent = [224, 82, 40], label = [150, 156, 164];
-    function silver(x, y) {
-      var ty = clamp01(y / 240);
-      return mix([232, 234, 236], [188, 192, 198], ty);
-    }
-    function subdial(x, y, s) {
-      var dx = x - s[0], dy = y - s[1], d = Math.sqrt(dx * dx + dy * dy);
-      return d;
-    }
-    before36 = ({
-      id: '3-6-before', name: 'Chronograph-inspired (before)', round: true,
-      bg: function (mode) {
-        var outer = outerBg(mode);
-        return function (x, y) {
-          var dx = x - C, dy = y - C, d = Math.sqrt(dx * dx + dy * dy);
-          var cOut = clamp01(119.5 - d + 0.5);
-          if (cOut <= 0) return outer(x, y);
-          var ty = clamp01(y / 240);
-          // polished case rim
-          var rim = mix([226, 228, 232], [92, 96, 102], smooth(0, 1, ty));
-          // dark outer scale
-          var c = mix(rim, [32, 35, 40], clamp01(114.5 - d + 0.5));
-          // silver main dial
-          var dl = silver(x, y);
-          c = mix(c, dl, clamp01(103 - d + 0.5));
-          // dark sub-dials with concentric (azurage) grooves and a bright bevel
-          [sub6, sub9].forEach(function (s) {
-            var sd = subdial(x, y, s);
-            if (sd > SR + 2) return;
-            var g = 1 + 0.09 * Math.sin(sd * 2.4);
-            var dark = [30 * g, 34 * g, 40 * g];
-            var bevel = clamp01(1 - Math.abs(sd - SR - 0.6) / 1.0);
-            var inner = clamp01(SR - sd + 0.5);
-            var cc = mix(c, mix([120, 124, 130], [250, 250, 252], clamp01(0.5 - (y - s[1]) / SR)), bevel);
-            c = mix(cc, dark, inner);
-          });
-          return cOut >= 1 ? c : mix(outer(x, y), c, cOut);
-        };
-      },
-      draw: function (t, opt) {
-        var a = angles(t, opt.sweep), i, ang;
-        // outer scale: 1 px minute lines, 5-minute bars
-        for (i = 0; i < 60; i++) {
-          ang = i / 60 * TAU;
-          if (i % 5) onePx(ang, 107.5, 112, white, 0.85);
-          else radial(ang, 105.5, 113, 1.7, white);
-        }
-        // applied batons: dark lacquer with a polished highlight edge
-        for (i = 0; i < 12; i++) {
-          ang = i / 12 * TAU;
-          var offs = i === 0 ? [-3.4, 3.4] : [0];
-          offs.forEach(function (o) {
-            var cx = C + o * Math.cos(ang), cy = C + o * Math.sin(ang), w = i === 0 ? 3.6 : 4.8;
-            hand(ang, bar(82, 99, w, w), [0, 0, 0], 0.28, cx, cy, 0.8, 1.3);
-            hand(ang, bar(82, 99, w, w), black, 1, cx, cy);
-            hand(ang, [[82.6, -w / 2 + 0.4], [98.4, -w / 2 + 0.4], [98.4, -w / 2 + 1.5], [82.6, -w / 2 + 1.5]], [236, 238, 242], 0.9, cx, cy);
-          });
-        }
-        // running seconds at 6
-        var sx = sub6[0], sy = sub6[1];
-        for (i = 0; i < 12; i++) {
-          ang = i / 12 * TAU;
-          if (i % 3) onePx(ang, 19.5, 23, white, 0.8, sx, sy);
-          else radial(ang, 18, 23, 1.6, white, 1, sx, sy);
-        }
-        // day of week at 9
-        var dx0 = sub9[0], dy0 = sub9[1], D1 = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
-        for (i = 0; i < 7; i++) {
-          ang = i / 7 * TAU;
-          var cur = i === t.dow;
-          text(D1[i], dx0 + 16 * Math.sin(ang), dy0 - 16 * Math.cos(ang), 9, 700, cur ? accent : label, [32, 36, 42], 'c');
-        }
-        var dang = t.dow / 7 * TAU;
-        hand(dang, [[-4, -1.1], [9, -0.8], [11.5, 0], [9, 0.8], [-4, 1.1]], white, 1, dx0, dy0);
-        disc(dx0, dy0, 2.4, white);
-        // small seconds hand
-        hand(a.s, [[-6, -0.9], [21.5, -0.6], [21.5, 0.6], [-6, 0.9]], accent, 1, sx, sy);
-        disc(sx, sy, 2.4, accent);
-        // main hands: dark batons with a white lume insert
-        var hp = [[-12, -3.5], [52, -3.0], [57, 0], [52, 3.0], [-12, 3.5]];
-        var mp = [[-14, -2.8], [88, -2.3], [94, 0], [88, 2.3], [-14, 2.8]];
-        hand(a.h, hp, [0, 0, 0], 0.3, C, C, 1.2, 2.0);
-        hand(a.m, mp, [0, 0, 0], 0.3, C, C, 1.2, 2.0);
-        hand(a.h, hp, black); hand(a.h, [[12, -1.5], [50, -1.25], [50, 1.25], [12, 1.5]], white);
-        hand(a.m, mp, black); hand(a.m, [[14, -1.15], [86, -0.95], [86, 0.95], [14, 1.15]], white);
-        disc(C, C, 4.8, black);
-        disc(C, C, 2.0, accent);
-      }
-    });
-  })();
-
   /* 3-6 Chronograph-inspired, tri-compax (no running seconds) */
   (function () {
     var subs = { d9: [70, 120], d3: [170, 120], d6: [120, 170] }, SR = 23;
@@ -2363,7 +2251,7 @@ var CF = (function () {
   }
 
   return {
-    W: W, H: H, faces: faces, before36: before36, render: render, toRGBA: toRGBA, timeOf: timeOf,
+    W: W, H: H, faces: faces, render: render, toRGBA: toRGBA, timeOf: timeOf,
     setTextHook: function (f) { textHook = f; glyphCache = {}; }
   };
 })();
@@ -2404,7 +2292,7 @@ if (typeof module !== 'undefined') module.exports = CF;
 
   /* Weather for the tiles: cond is an ENGINE condition (see condMap in app.js),
      el the sun elevation, temp/humidity already in the display unit. */
-  const W = { cond: 'partlycloudy', el: EL_DEFAULT, temp: 24, hum: null, hasData: true };
+  const W = { cond: 'partlycloudy', el: EL_DEFAULT, temp: 24, hum: null };
 
   const FUN = E.FUN;               // FUN[0] = 2-1 Aurora … FUN[7] = 2-8 Bokeh
   const effective = () => (S.face === 3 ? S.showFor : S.face);
@@ -2647,10 +2535,13 @@ if (typeof module !== 'undefined') module.exports = CF;
     });
   }
 
-  /* The page calls set() when a value changes; every tile redraws with the new choice. */
+  /* The page calls set() when a value changes; every tile redraws with the new choice.
+     An unchanged value is a no-op, so the 2 s settings poll redraws nothing. */
   function set(name, val) {
     if (!(name in S)) return;
-    S[name] = name === 'fps' || name === 'hour12' ? (name === 'hour12' ? !!val : +val) : val;
+    const v = name === 'fps' || name === 'hour12' ? (name === 'hour12' ? !!val : +val) : val;
+    if (S[name] === v) return;
+    S[name] = v;
     ver++;
     entries.forEach(en => { en.dirty = true; });
     if (name === 'fps') last = -1e9;
@@ -2659,11 +2550,10 @@ if (typeof module !== 'undefined') module.exports = CF;
      time of day (null → midday), temp/humidity the overlay labels. */
   function setWeather(wx) {
     if (wx && typeof wx === 'object') {
-      if (wx.cond) W.cond = wx.cond;
-      W.el = typeof wx.el === 'number' ? wx.el : EL_DEFAULT;
-      W.temp = typeof wx.temp === 'number' ? wx.temp : null;
-      W.hum = typeof wx.hum === 'number' ? wx.hum : null;
-      W.hasData = !!wx.hasData;
+      const cond = wx.cond || W.cond, el = typeof wx.el === 'number' ? wx.el : EL_DEFAULT;
+      const temp = typeof wx.temp === 'number' ? wx.temp : null, hum = typeof wx.hum === 'number' ? wx.hum : null;
+      if (cond === W.cond && el === W.el && temp === W.temp && hum === W.hum) return;   // unchanged: no redraw
+      W.cond = cond; W.el = el; W.temp = temp; W.hum = hum;
     }
     wver++;
     ver++;
@@ -2690,9 +2580,13 @@ if (typeof module !== 'undefined') module.exports = CF;
      POST /api/system/restore, POST /api/system/reset, POST /api/firmware.
    Error bodies are {"ok":false,"error":"<slug>",…}; successes {"ok":true,…}.
    Every change saves immediately (no Save buttons) and shows "Saved";
-   /api/status + /api/settings are polled every ~2 s while signed in so
-   Home Assistant-side changes appear. Failed fetches show a small inline
-   error and never leave a dead control.
+   saves go out one POST at a time, later changes merged into the next one.
+   /api/status + /api/settings are polled one request at a time, ~2 s
+   after the previous poll finished (backing off to 15 s while the clock
+   does not answer, paused during scan/join/restart/upload), so
+   Home Assistant-side changes appear. The clock serves ONE connection at
+   a time: never fire requests in parallel. Failed fetches show a small
+   inline error and never leave a dead control.
    ===================================================================== */
 (() => {
   'use strict';
@@ -2703,19 +2597,38 @@ if (typeof module !== 'undefined') module.exports = CF;
   const ENGINE_CONDS = Object.keys(COND_TEXT).filter(c => !c.includes('-') || c === 'clear-night' || c === 'snowy-rainy' || c === 'lightning-rainy');
 
   /* ---------- tiny helpers ---------- */
-  async function api(method, path, body) {
+  /* One request at a time (the clock serves one connection): every request — api(), the backup
+     download, the firmware upload — runs through this FIFO queue, and its timeout starts when it is
+     actually sent. While a firmware upload runs, new requests are refused at once (status -1). */
+  let qTail = Promise.resolve(), uploading = false;
+  function enqueue(job) { const run = qTail.then(job); qTail = run.then(() => {}, () => {}); return run; }
+  function api(method, path, body, timeoutMs) {
+    if (uploading) return Promise.resolve({ status: -1, json: null });
+    return enqueue(() => noAbortTimeout(send(method, path, body, timeoutMs), timeoutMs || 8000, () => ({ status: 0, json: null })));
+  }
+  // Without AbortController (old browsers) a job still ends at its timeout, as a failure, and frees
+  // the queue; the fetch itself keeps running unseen.
+  const noAbortTimeout = (p, ms, onTimeout) => (typeof AbortController === 'function' ? p
+    : Promise.race([p, new Promise(res => setTimeout(res, ms)).then(onTimeout)]));
+  async function send(method, path, body, timeoutMs) {   // every request gives up after timeoutMs (default 8 s)
     const opt = { method, credentials: 'same-origin', headers: {} };
     if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    if (ctl) opt.signal = ctl.signal;
+    const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs || 8000) : 0;
     try {
       const r = await fetch(path, opt);
       let j = null; try { j = await r.json(); } catch (e) { /* non-JSON body */ }
-      // 401 from a gated route = the session died: back to sign-in. Not for /api/login (wrong
-      // password) or the password change's bad_current (wrong current password).
-      if (r.status === 401 && signedIn && path !== '/api/login' && !(j && j.error === 'bad_current')) showSignin();
+      // 401 from a gated route = the session died (expired, or signed out elsewhere): back to
+      // sign-in. Not for /api/login (wrong password) or the password change's bad_current.
+      if (r.status === 401 && signedIn && path !== '/api/login' && !(j && j.error === 'bad_current')) showSignin(EXPIRED);
       return { status: r.status, json: j };
-    } catch (e) { return { status: 0, json: null }; }   // network failure: the caller shows an inline error
+    } catch (e) { return { status: 0, json: null }; }   // network failure or timeout: the caller shows an inline error
+    finally { clearTimeout(timer); }
   }
-  const errText = r => (r.status === 0 ? 'Can’t reach the clock.' : 'The clock refused that (HTTP ' + r.status + ').');
+  const EXPIRED = 'Your session expired. Sign in again.';
+  const UPDATING = 'Wait for the update to finish.';
+  const errText = r => (r.status === -1 ? UPDATING : r.status === 0 ? 'Can’t reach the clock.' : 'The clock refused that (HTTP ' + r.status + ').');
   const wait = ms => new Promise(res => setTimeout(res, ms));
 
   const toastEl = $('.toast');
@@ -2728,11 +2641,16 @@ if (typeof module !== 'undefined') module.exports = CF;
   }
   function showErr(card, msg) { const e = $('[data-err]', card); if (e) { e.textContent = msg; e.hidden = !msg; } }
   const hideErr = card => showErr(card, '');
-  function savedChip(card) {
+  function savedChip(card) {   // the chip is a live region: its text appears (and is announced) per save
     const chip = $('.saved', card); if (!chip) return;
+    const txt = $('[data-saved-text]', chip);
+    txt.textContent = 'Saved';
     chip.classList.add('on');
     clearTimeout(chip._t);
-    chip._t = setTimeout(() => chip.classList.remove('on'), 1600);
+    chip._t = setTimeout(() => {
+      chip.classList.remove('on');
+      chip._t = setTimeout(() => { txt.textContent = ''; }, 250);   // after the fade; the next save re-announces
+    }, 1600);
   }
   async function busy(btn, label, fn) {   // busy state for action buttons; fn does the work
     const lb = $('.lb', btn); const old = lb ? lb.textContent : '';
@@ -2746,7 +2664,10 @@ if (typeof module !== 'undefined') module.exports = CF;
   }
   const p2 = n => (n < 10 ? '0' + n : '' + n);
   const minToHHMM = m => p2(Math.floor(m / 60)) + ':' + p2(m % 60);
-  const hhmmToMin = s => { const p = (s || '').split(':'); return (+p[0] || 0) * 60 + (+p[1] || 0); };
+  const hhmmToMin = s => {   // 'HH:MM' → minutes; null for '' (a cleared time input) or anything invalid
+    const m = /^(\d{1,2}):(\d{2})/.exec(s || '');
+    return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null;
+  };
   function fmtUptime(s) {
     if (s == null) return '—';
     const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
@@ -2758,16 +2679,19 @@ if (typeof module !== 'undefined') module.exports = CF;
     if (s < 3600) return Math.floor(s / 60) + ' min ago';
     return Math.floor(s / 3600) + ' h ' + Math.floor((s % 3600) / 60) + ' min ago';
   }
-  function barsSvg(svg, rssi) {   // light 1-4 bars from the signal strength
+  function barsSvg(svg, rssi) {   // light 1-4 bars from the signal strength; no bars when it is unknown (null)
     const n = rssi == null ? 0 : rssi >= -55 ? 4 : rssi >= -66 ? 3 : rssi >= -77 ? 2 : 1;
     $$('rect', svg).forEach((r, i) => r.classList.toggle('on', i < n));
     svg.setAttribute('aria-label', 'Signal: ' + n + ' of 4 bars');
+    if (rssi == null) svg.setAttribute('hidden', ''); else svg.removeAttribute('hidden');
   }
+  const dbmText = rssi => (rssi == null ? '—' : rssi + ' dBm');
 
   /* ---------- state ---------- */
   let signedIn = false, status = null, settings = null, weather = null, wifi = null;
-  let hostReal = '', hostShown = false;
-  let lastSavedAt = 0, pollTimer = null, pollCount = 0;
+  let hostReal = '', hostShown = false;   // hostReal holds the password only while it is shown
+  let pollTimer = 0, pollCount = 0, pollFails = 0, pollPaused = 0, pollGen = 0;
+  let seq = 0, saveDoneSeq = 0;   // request order: settings GETs started before the last save finished are stale
 
   const card = n => $('.card[data-card="' + n + '"]');
   const cards = { display: card(3), appearance: card(4), wifi: card(2), weather: card(5), security: card(6), system: card(7), status: card(1) };
@@ -2793,25 +2717,43 @@ if (typeof module !== 'undefined') module.exports = CF;
     paint();
   });
 
-  /* ---------- settings: save immediately ---------- */
-  function mergeLocal(fields) {   // keep the local copy in step with what we just sent
-    if (!settings) return;
+  /* ---------- settings: save immediately, one POST in flight ---------- */
+  function mergeFields(dst, fields) {   // nested night/cycle objects merge leaf by leaf; the latest value wins
     for (const k of ['night', 'cycle']) {
-      if (fields[k]) Object.assign(settings[k] = settings[k] || {}, fields[k]);
+      if (fields[k]) Object.assign(dst[k] = dst[k] || {}, fields[k]);
     }
-    for (const k in fields) if (k !== 'night' && k !== 'cycle') settings[k] = fields[k];
+    for (const k in fields) if (k !== 'night' && k !== 'cycle') dst[k] = fields[k];
+    return dst;
   }
-  async function save(fields, c) {
-    lastSavedAt = Date.now();
-    const r = await api('POST', '/api/settings', fields);
-    if (r.status === 200 && r.json && r.json.ok) {
-      mergeLocal(fields); hideErr(c); savedChip(c);
-      return true;
+  function mergeLocal(fields) { if (settings) mergeFields(settings, fields); }   // keep the local copy in step with what we just sent
+  let pending = null, pendingCards = [], waiters = [], saving = false, flushTimer = 0;
+  function save(fields, c, delayMs) {   // queue fields; resolves true once they are saved. delayMs debounces (sliders)
+    pending = mergeFields(pending || {}, fields);
+    if (!pendingCards.includes(c)) pendingCards.push(c);
+    return new Promise(res => {
+      waiters.push(res);
+      clearTimeout(flushTimer);
+      if (!saving) flushTimer = setTimeout(flush, delayMs || 0);   // while saving, flush() picks it up next
+    });
+  }
+  async function flush() {
+    saving = true;
+    while (pending && signedIn) {
+      const fields = pending, cs = pendingCards, ws = waiters;
+      pending = null; pendingCards = []; waiters = [];
+      const r = await api('POST', '/api/settings', fields);
+      saveDoneSeq = ++seq;
+      const ok = r.status === 200 && r.json && r.json.ok;
+      if (ok) { mergeLocal(fields); cs.forEach(c => { hideErr(c); savedChip(c); }); }
+      else if (signedIn) {   // a 401 already went back to sign-in (session expired)
+        const msg = r.status === 400 && r.json && r.json.error === 'bad_value'
+          ? 'The clock rejected that value' + (r.json.field ? ' (' + r.json.field + ')' : '') + '.' : errText(r);
+        cs.forEach(c => showErr(c, msg));
+      }
+      ws.forEach(w => w(!!ok));
     }
-    if (r.status === 400 && r.json && r.json.error === 'bad_value') {
-      showErr(c, 'The clock rejected that value' + (r.json.field ? ' (' + r.json.field + ')' : '') + '.');
-    } else showErr(c, errText(r));
-    return false;
+    if (pending) { waiters.forEach(w => w(false)); pending = null; pendingCards = []; waiters = []; }   // signed out
+    saving = false;
   }
 
   /* ---------- settings → controls ---------- */
@@ -2826,6 +2768,11 @@ if (typeof module !== 'undefined') module.exports = CF;
   function setRadio(name, v) { radio(name).forEach(r => { r.checked = r.value === String(v); }); }
   function radioVal(name) { const r = radio(name).find(x => x.checked); return r ? r.value : null; }
   function ifFree(node, fn) { if (node && !node.contains(document.activeElement)) fn(); }
+  function ifFreeGroup(name, fn) { if (!radio(name).includes(document.activeElement)) fn(); }   // any radio of the group focused → leave it
+  const showForOk = v => $$('option', el.cycShowfor).some(o => o.value === String(v));
+  let showForUnknown = false;   // the clock sent a show_for the select doesn't offer: shown as 0, not saved until changed
+  el.nFrom._last = el.nFrom.value; el.nTo._last = el.nTo.value;   // last valid time, restored when an input is cleared
+  function paintNightHint(on) { $('[data-hint-on]').hidden = !on; $('[data-hint-off]').hidden = !!on; }
 
   function paintFaceName() {   // "Weather (Cycle)" style label in Status
     const dd = $('[data-st="face"]'); if (!dd || !status) return;
@@ -2852,51 +2799,58 @@ if (typeof module !== 'undefined') module.exports = CF;
   }
   function sdgSet(name, val) { if (window.SDG) SDG.set(name, val); }
 
-  function applySettings(s, force) {
+  function applySettings(s, reqSeq) {   // reqSeq: the seq taken when this GET /api/settings started
     if (!s) return;
+    if (saving || pending || reqSeq < saveDoneSeq) return;   // stale: a save is queued, in flight, or finished after this GET started
     settings = s;
-    const quiet = !force && Date.now() - lastSavedAt < 2500;   // don't fight our own optimistic save
-    if (quiet) return;
     ifFree(el.face, () => { el.face.value = String(s.face); });
     sdgSet('face', s.face);
     ifFree(el.cycInt, () => { el.cycInt.value = String(s.cycle.interval_s); });
-    ifFree(el.cycShowfor, () => { el.cycShowfor.value = String(s.cycle.show_for); });
-    sdgSet('showFor', s.cycle.show_for);
+    const sf = showForOk(s.cycle.show_for) ? s.cycle.show_for : 0;
+    ifFree(el.cycShowfor, () => { showForUnknown = sf !== s.cycle.show_for; el.cycShowfor.value = String(sf); });
+    sdgSet('showFor', sf);
     el.cycFaces.forEach((b, i) => { b.checked = !!s.cycle.faces[i]; });
     el.cycMin.hidden = s.cycle.faces.some(Boolean);
     ifFree(el.bright, () => { el.bright.value = String(s.brightness); if (el.bright._paint) el.bright._paint(); });
     ifFree(el.night, () => { el.night.checked = !!s.night.on; });
     el.nightBox.disabled = !s.night.on;
-    ifFree(el.nFrom, () => { el.nFrom.value = minToHHMM(s.night.from_min); });
-    ifFree(el.nTo, () => { el.nTo.value = minToHHMM(s.night.to_min); });
+    ifFree(el.nFrom, () => { el.nFrom.value = el.nFrom._last = minToHHMM(s.night.from_min); });
+    ifFree(el.nTo, () => { el.nTo.value = el.nTo._last = minToHHMM(s.night.to_min); });
     ifFree(el.nBright, () => { el.nBright.value = String(s.night.brightness); if (el.nBright._paint) el.nBright._paint(); });
-    ifFree(radio('tf')[0], () => setRadio('tf', s.hour12 ? 1 : 0));
+    ifFreeGroup('tf', () => setRadio('tf', s.hour12 ? 1 : 0));
     sdgSet('hour12', !!s.hour12);
-    ifFree(radio('tu')[0], () => setRadio('tu', s.fahrenheit ? 1 : 0));
-    ifFree(radio('bg')[0], () => setRadio('bg', s.bg)); sdgSet('bg', s.bg);
-    ifFree(radio('fb')[0], () => setRadio('fb', s.no_data_fun)); sdgSet('nodata', s.no_data_fun);
-    ifFree(radio('icol')[0], () => setRadio('icol', s.icon_white ? 1 : 0)); sdgSet('iconWhite', !!s.icon_white);
-    ifFree(radio('layout')[0], () => setRadio('layout', s.wlayout)); sdgSet('wlayout', s.wlayout);
-    ifFree(radio('design')[0], () => setRadio('design', s.design)); sdgSet('design', s.design);
-    ifFree(radio('abg')[0], () => setRadio('abg', +s.around)); sdgSet('around', +s.around);
+    ifFreeGroup('tu', () => setRadio('tu', s.fahrenheit ? 1 : 0));
+    ifFreeGroup('bg', () => setRadio('bg', s.bg)); sdgSet('bg', s.bg);
+    ifFreeGroup('fb', () => setRadio('fb', s.no_data_fun)); sdgSet('nodata', s.no_data_fun);
+    ifFreeGroup('icol', () => setRadio('icol', s.icon_white ? 1 : 0)); sdgSet('iconWhite', !!s.icon_white);
+    ifFreeGroup('layout', () => setRadio('layout', s.wlayout)); sdgSet('wlayout', s.wlayout);
+    ifFreeGroup('design', () => setRadio('design', s.design)); sdgSet('design', s.design);
+    ifFreeGroup('abg', () => setRadio('abg', +s.around)); sdgSet('around', +s.around);
     ifFree(el.fps, () => { el.fps.value = String(s.fps); }); sdgSet('fps', s.fps);
     ifFree(el.nightRate, () => { el.nightRate.checked = !!s.night_rate; });
     ifFree(el.pause, () => { el.pause.checked = !!s.pause_dim; });
     $('[data-hint-from]').textContent = minToHHMM(s.night.from_min);
     $('[data-hint-to]').textContent = minToHHMM(s.night.to_min);
+    paintNightHint(s.night.on);
     paintGalleryVisibility();
   }
 
   /* ---------- settings control events (each saves its own field) ---------- */
-  const cycFull = () => ({
-    interval_s: +el.cycInt.value,
-    faces: el.cycFaces.map(b => b.checked),
-    show_for: +el.cycShowfor.value,
-  });
+  const cycFull = () => {
+    const c = { interval_s: +el.cycInt.value, faces: el.cycFaces.map(b => b.checked) };
+    if (!showForUnknown) c.show_for = +el.cycShowfor.value;   // never post the display-only fallback 0
+    return c;
+  };
+  const tmin = inp => { const v = hhmmToMin(inp.value); return v == null ? hhmmToMin(inp._last) : v; };
   const nightFull = () => ({
-    on: el.night.checked, from_min: hhmmToMin(el.nFrom.value),
-    to_min: hhmmToMin(el.nTo.value), brightness: +el.nBright.value,
+    on: el.night.checked, from_min: tmin(el.nFrom),
+    to_min: tmin(el.nTo), brightness: +el.nBright.value,
   });
+  function timeChange(inp) {
+    if (hhmmToMin(inp.value) == null) { inp.value = inp._last; return; }   // cleared/invalid: restore, don't save midnight
+    inp._last = inp.value;
+    save({ night: nightFull() }, cards.display);
+  }
   el.face.addEventListener('change', () => { save({ face: +el.face.value }, cards.appearance); sdgSet('face', +el.face.value); paintGalleryVisibility(); });
   $('[data-show-now]').addEventListener('click', async e => {
     const b = e.currentTarget;
@@ -2906,16 +2860,17 @@ if (typeof module !== 'undefined') module.exports = CF;
     });
   });
   el.cycInt.addEventListener('change', () => save({ cycle: cycFull() }, cards.appearance));
-  el.cycShowfor.addEventListener('change', () => { save({ cycle: cycFull() }, cards.appearance); sdgSet('showFor', +el.cycShowfor.value); paintGalleryVisibility(); });
+  el.cycShowfor.addEventListener('change', () => { showForUnknown = false; save({ cycle: cycFull() }, cards.appearance); sdgSet('showFor', +el.cycShowfor.value); paintGalleryVisibility(); });
   el.cycFaces.forEach(b => b.addEventListener('change', () => {
     el.cycMin.hidden = el.cycFaces.some(x => x.checked);   // none checked → Cycle rotates all four (ruling)
     save({ cycle: cycFull() }, cards.appearance);
   }));
-  el.bright.addEventListener('change', () => save({ brightness: +el.bright.value }, cards.display));
-  el.night.addEventListener('change', () => { el.nightBox.disabled = !el.night.checked; save({ night: nightFull() }, cards.display); });
-  el.nFrom.addEventListener('change', () => save({ night: nightFull() }, cards.display));
-  el.nTo.addEventListener('change', () => save({ night: nightFull() }, cards.display));
-  el.nBright.addEventListener('change', () => save({ night: nightFull() }, cards.display));
+  // sliders: a held arrow key fires change per step, so these saves are debounced (300 ms)
+  el.bright.addEventListener('change', () => save({ brightness: +el.bright.value }, cards.display, 300));
+  el.night.addEventListener('change', () => { el.nightBox.disabled = !el.night.checked; paintNightHint(el.night.checked); save({ night: nightFull() }, cards.display); });
+  el.nFrom.addEventListener('change', () => timeChange(el.nFrom));
+  el.nTo.addEventListener('change', () => timeChange(el.nTo));
+  el.nBright.addEventListener('change', () => save({ night: nightFull() }, cards.display, 300));
   radio('tf').forEach(r => r.addEventListener('change', () => { save({ hour12: r.value === '1' }, cards.display); sdgSet('hour12', r.value === '1'); }));
   radio('tu').forEach(r => r.addEventListener('change', () => save({ fahrenheit: r.value === '1' }, cards.display)));
   radio('bg').forEach(r => r.addEventListener('change', () => { save({ bg: +r.value }, cards.appearance); sdgSet('bg', +r.value); paintGalleryVisibility(); }));
@@ -2947,8 +2902,8 @@ if (typeof module !== 'undefined') module.exports = CF;
     $('[data-st="ip"]', c).textContent = st.ip || '—';
     $('[data-st="firmware"]', c).textContent = st.firmware || '—';
     $('[data-st="ssid"]', c).textContent = (st.wifi && st.wifi.ssid) || '—';
-    const dbm = st.wifi && st.wifi.signal != null ? st.wifi.signal : null;
-    $('[data-st="dbm"]', c).textContent = dbm == null ? '' : dbm + ' dBm';
+    const dbm = st.wifi && typeof st.wifi.signal === 'number' ? st.wifi.signal : null;   // null = unknown
+    $('[data-st="dbm"]', c).textContent = dbmText(dbm);
     barsSvg($('[data-st="bars"]', c), dbm);
     $('[data-st="uptime"]', c).textContent = fmtUptime(st.uptime_s);
     $('[data-st="heap"]', c).textContent = st.free_heap == null ? '—' : Math.round(st.free_heap / 1024) + ' KB';
@@ -2960,10 +2915,10 @@ if (typeof module !== 'undefined') module.exports = CF;
     txt.textContent = st.ha_connected ? 'Connected' : 'Not connected';
     ha.append(dot, txt);
     paintFaceName();
-    // Wi-Fi card's current-network line follows the status signal
-    const wc = cards.wifi;
-    $('[data-wifi="dbm"]', wc).textContent = dbm == null ? '' : dbm + ' dBm';
-    barsSvg($('[data-wifi="bars"]', wc), dbm);
+    paintCurNet();   // Wi-Fi card's current-network line follows the polled status
+    // the hotspot name comes from status, so /api/wifi (which carries the hotspot password) is only fetched on Show
+    $('[data-ap="ssid"]', cards.wifi).textContent = (st.wifi && st.wifi.ap_ssid) || (wifi && wifi.ap_ssid) || '—';
+    if (!hostShown) paintHost();   // the masked host string shows the current IP
   }
 
   /* ---------- Weather ---------- */
@@ -2989,25 +2944,47 @@ if (typeof module !== 'undefined') module.exports = CF;
       cond.textContent = parts.join(', ');
     }
     $('[data-wx="wind"]', c).textContent = (w.has_data && w.wind != null) ? (w.wind + (w.wind_unit ? ' ' + w.wind_unit : '')) : '—';
-    if (window.SDG) SDG.setWeather({ cond: engineCond(w.cond) || undefined, el: w.el, temp: w.temp, hum: w.humidity, hasData: w.has_data });
+    if (window.SDG) SDG.setWeather({ cond: engineCond(w.cond) || undefined, el: w.el, temp: w.temp, hum: w.humidity });
   }
 
   /* ---------- Wi-Fi ---------- */
+  function curNet() {   // the associated network: polled /api/status first, else /api/wifi
+    const sw = status && status.wifi;
+    const ssid = (sw && sw.ssid) || (wifi && wifi.current_ssid) || '';
+    const connected = sw && typeof sw.connected === 'boolean' ? sw.connected
+      : wifi && typeof wifi.connected === 'boolean' ? wifi.connected : !!ssid;
+    const rssi = connected && sw && typeof sw.signal === 'number' ? sw.signal : null;
+    return { ssid: connected ? ssid : '', connected, rssi };
+  }
+  function paintCurNet() {
+    const c = cards.wifi, n = curNet();
+    if (!status && !wifi) return;
+    $('[data-wifi="ssid"]', c).textContent = n.ssid || '—';
+    $('[data-wifi="dbm"]', c).textContent = n.connected ? dbmText(n.rssi) : '';
+    barsSvg($('[data-wifi="bars"]', c), n.rssi);
+    const conn = $('[data-wifi="conn"]', c);
+    conn.textContent = n.connected ? 'Connected' : 'Not connected';   // the fallback AP starts only after a timeout
+    conn.className = n.connected ? 'ok' : 'muted';
+  }
   function renderWifi() {
     const c = cards.wifi;
     if (!wifi) return;
     hideErr(c);
-    $('[data-wifi="ssid"]', c).textContent = wifi.current_ssid || (status && status.wifi && status.wifi.ssid) || 'not connected';
-    $('[data-ap="ssid"]', c).textContent = wifi.ap_ssid || '—';
-    if (!apRevealed) $('[data-ap="pw"]', c).textContent = '••••••••';
-    else $('[data-ap="pw"]', c).textContent = wifi.ap_password || '—';
+    paintCurNet();
+    $('[data-ap="ssid"]', c).textContent = (status && status.wifi && status.wifi.ap_ssid) || wifi.ap_ssid || '—';
+    $('[data-ap="pw"]', c).textContent = apPw || '••••••••';
   }
-  let apRevealed = false;
-  $('[data-ap-reveal]').addEventListener('click', e => {
-    apRevealed = !apRevealed;
-    e.currentTarget.setAttribute('aria-pressed', String(apRevealed));
-    $('.lb', e.currentTarget).textContent = apRevealed ? 'Hide' : 'Show';
-    renderWifi();
+  let apPw = '';   // the hotspot password, held only while it is shown
+  const apBtn = $('[data-ap-reveal]');
+  function hideAp() { apPw = ''; apBtn.setAttribute('aria-pressed', 'false'); $('.lb', apBtn).textContent = 'Show'; renderWifi(); }
+  apBtn.addEventListener('click', async () => {
+    if (apPw) { hideAp(); return; }
+    const r = await api('GET', '/api/wifi');   // fetched on Show only
+    if (r.status === 200 && r.json) {
+      wifi = r.json; apPw = wifi.ap_password || '—'; delete wifi.ap_password;
+      apBtn.setAttribute('aria-pressed', 'true'); $('.lb', apBtn).textContent = 'Hide';
+      renderWifi();
+    } else if (signedIn) showErr(cards.wifi, errText(r));
   });
 
   const wPanel = $('[data-wifi-panel]'), wOpen = $('[data-wifi-open]');
@@ -3020,13 +2997,15 @@ if (typeof module !== 'undefined') module.exports = CF;
     wPanel.hidden = false; wOpen.setAttribute('aria-expanded', 'true');
     joinBox.hidden = true; netList.hidden = true; netList.innerHTML = '';
     scanErr.hidden = true; scanSkel.hidden = false; scanState.hidden = false;   // scan takes 2-4 s
-    const r = await api('POST', '/api/wifi/scan');
+    pausePoll();   // the clock is busy scanning: no polls meanwhile
+    const r = await api('POST', '/api/wifi/scan', undefined, 20000);
+    resumePoll();
     scanSkel.hidden = true; scanState.hidden = true; scanning = false;
     if (r.status !== 200 || !r.json || !Array.isArray(r.json.networks)) { scanErr.textContent = errText(r); scanErr.hidden = false; return; }
     const nets = r.json.networks;
     if (!nets.length) { scanErr.textContent = 'No networks found.'; scanErr.hidden = false; return; }
     nets.sort((a, b) => (b.rssi || -100) - (a.rssi || -100));
-    const cur = (wifi && wifi.current_ssid) || (status && status.wifi && status.wifi.ssid) || '';
+    const cur = curNet().ssid;
     nets.forEach((n, i) => {
       const label = document.createElement('label'); label.className = 'net';
       const isCur = n.ssid === cur;
@@ -3067,13 +3046,16 @@ if (typeof module !== 'undefined') module.exports = CF;
     if (secure && !pw) { errEl.textContent = 'Enter the password for ' + ssid + '.'; errEl.hidden = false; return; }
     errEl.hidden = true;
     await busy(b, 'Joining…', async () => {
+      pausePoll();
       const res = await api('POST', '/api/wifi/join', { ssid, password: secure ? pw : '' });
       if (res.status === 200 && res.json && res.json.ok) {
+        resumePoll(RESTART_QUIET_MS);   // let it reboot and join before polling again
         joinBox.hidden = true; netList.hidden = true;
         $('[data-restarting-text]').textContent = 'The clock is restarting and joining ' + ssid + '. If it cannot connect, it opens the SD-Pro-Clock hotspot — connect to it to try again.';
         $('[data-restarting]').hidden = false;
         return;   // the clock is about to reboot; polling errors are shown inline until it returns
       }
+      resumePoll();
       if (res.status === 400 && res.json && (res.json.error === 'bad_ssid' || res.json.error === 'bad_password')) {
         errEl.textContent = res.json.error === 'bad_ssid' ? 'That network name is not valid (1–32 characters).' : 'That password is not valid (8–63 characters, or empty for an open network).';
       } else errEl.textContent = errText(res);
@@ -3086,7 +3068,7 @@ if (typeof module !== 'undefined') module.exports = CF;
   const newMsg = $('[data-new-msg]'), confMsg = $('[data-conf-msg]'), pwErr = $('[data-pw-err]');
   const meter = $('.meter'), meterOut = $('.meter-row output');
   const labels = ['Not set', 'Weak', 'Fair', 'Good', 'Strong'];
-  const forbidden = /[@:\/ \x00-\x1f\x7f]/;   // as the clock's validate_password
+  const forbidden = /[^\x21-\x7e]|[@:\/#?%]/;   // as the clock's validate_password: printable ASCII only, none of @ : / # ? %
   const strength = p => {
     if (!p) return 0;
     const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter(re => re.test(p)).length;
@@ -3099,10 +3081,10 @@ if (typeof module !== 'undefined') module.exports = CF;
   };
   const problem = p => {
     if (!p) return '';
-    if (forbidden.test(p)) return 'Remove @ : /, spaces and control characters.';
-    const n = new TextEncoder().encode(p).length;   // the clock counts UTF-8 bytes
-    if (n < 8) return 'Use at least 8 characters.';
-    if (n > 64) return 'Too long: at most 64 (accented letters and emoji count as 2–4).';
+    if (forbidden.test(p)) return 'Remove spaces, accented letters, emoji and @ : / # ? %.';
+    // the clock counts UTF-8 bytes; every allowed character is ASCII, so bytes = characters
+    if (p.length < 8) return 'Use at least 8 characters.';
+    if (p.length > 64) return 'Too long: at most 64 characters.';
     return '';
   };
   function checkPw() {
@@ -3125,41 +3107,75 @@ if (typeof module !== 'undefined') module.exports = CF;
     await busy(pGo, 'Changing…', async () => {
       const r = await api('POST', '/api/security/password', { current: pCur.value, new: pNew.value, confirm: pConf.value });
       if (r.status === 200 && r.json && r.json.ok) {
-        pCur.value = ''; pNew.value = ''; pConf.value = ''; pwErr.hidden = true; checkPw();
-        if (r.json.host) setHost(r.json.host);
+        pCur.value = ''; pNew.value = ''; pConf.value = ''; pwErr.hidden = true;
+        hideHost();   // the shown host held the old password; the response's host is not kept
         toast('Password changed.');
         return;
       }
+      if (!signedIn) return;   // 401: the session expired; sign-in is showing
       if (r.status === 401 && r.json && r.json.error === 'bad_current') { pwErr.textContent = 'The current password is wrong.'; }
-      else if (r.status === 400 && r.json && r.json.error === 'bad_password') { pwErr.textContent = 'The new password breaks the rules (8–64 characters, no @ : /, spaces or control characters).'; }
+      else if (r.status === 400 && r.json && r.json.error === 'bad_password') { pwErr.textContent = 'The new password breaks the rules (8–64 printable ASCII characters: no spaces, accents or emoji, and none of @ : / # ? %).'; }
       else if (r.status === 400 && r.json && r.json.error === 'confirm_mismatch') { pwErr.textContent = 'The two new passwords don’t match.'; }
       else pwErr.textContent = errText(r);
       pwErr.hidden = false;
     });
+    checkPw();   // after busy(): its finally re-enabled the button regardless of the (now empty) fields
     hideErr(c);
   });
 
   /* ---------- Security: host string ---------- */
-  const hostEl = $('#host');
-  function maskHost(h) { const i = h.lastIndexOf('@'); return i < 0 ? h : h.slice(0, h.lastIndexOf(':') + 1) + '••••••••' + h.slice(i); }
-  function paintHost() { hostEl.textContent = hostShown ? hostReal : maskHost(hostReal); }
-  function setHost(h) { hostReal = h || ''; hostShown = false; $('[data-host-reveal] use').setAttribute('href', '#i-eye'); paintHost(); }
-  async function loadHost() {
-    const r = await api('GET', '/api/security/host');
-    if (r.status === 200 && r.json && r.json.host) setHost(r.json.host);
-  }
-  $('[data-host-reveal]').addEventListener('click', e => {
-    hostShown = !hostShown;
-    e.currentTarget.setAttribute('aria-pressed', String(hostShown));
-    e.currentTarget.setAttribute('aria-label', hostShown ? 'Hide password in host' : 'Show password in host');
-    $('use', e.currentTarget).setAttribute('href', hostShown ? '#i-eye-off' : '#i-eye');
+  // The host string contains the password: it is fetched on Show/Copy only and forgotten on hide/sign-out.
+  const hostEl = $('#host'), hostBtn = $('[data-host-reveal]'), hostMsg = $('[data-host-msg]'), secErr = $('[data-sec-err]');
+  const maskedHost = () => 'admin:••••••••@' + ((status && status.ip) || '—');
+  function paintHost() { hostEl.textContent = hostShown ? hostReal : maskedHost(); }
+  function setShown(on) {   // reveal state + the button's icon, aria-pressed and label
+    hostShown = on;
+    if (!on) hostReal = '';
+    hostBtn.setAttribute('aria-pressed', String(on));
+    hostBtn.setAttribute('aria-label', on ? 'Hide password in host' : 'Show password in host');
+    $('use', hostBtn).setAttribute('href', on ? '#i-eye-off' : '#i-eye');
     paintHost();
+  }
+  function hideHost() { setShown(false); hostMsg.hidden = true; }
+  async function fetchHost() {
+    const r = await api('GET', '/api/security/host');
+    if (r.status === 200 && r.json && r.json.host) { secErr.hidden = true; return r.json.host; }
+    if (signedIn) { secErr.textContent = errText(r); secErr.hidden = false; }
+    return '';
+  }
+  hostBtn.addEventListener('click', async () => {
+    if (hostShown) { hideHost(); return; }
+    const h = await fetchHost();
+    if (h) { hostReal = h; setShown(true); }
   });
+  function copyFallback(text) {   // plain http has no navigator.clipboard: copy from a temporary field
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (err) { /* unsupported */ }
+    ta.remove();
+    return ok;
+  }
   $('[data-host-copy]').addEventListener('click', async e => {
     const b = e.currentTarget, lb = $('.lb', b);
-    try { await navigator.clipboard.writeText(hostReal); lb.textContent = 'Copied'; }
-    catch (err) { lb.textContent = 'Copy failed'; }
     b.disabled = true;
+    const h = hostShown ? hostReal : await fetchHost();
+    let ok = false;
+    if (h) {
+      if (navigator.clipboard && window.isSecureContext) {
+        try { await navigator.clipboard.writeText(h); ok = true; } catch (err) { /* fall back below */ }
+      }
+      if (!ok) ok = copyFallback(h);
+      hostMsg.hidden = ok;
+      if (!ok) {   // both failed: show the text selected for a manual copy
+        hostReal = h; setShown(true);
+        const range = document.createRange(), sel = window.getSelection();
+        range.selectNodeContents(hostEl); sel.removeAllRanges(); sel.addRange(range);
+        hostMsg.textContent = 'Press Ctrl+C (or long-press it) to copy the selected host.';
+      }
+    }
+    lb.textContent = ok ? 'Copied' : h ? 'Copy' : 'Copy failed';
     await wait(1500);
     lb.textContent = 'Copy'; b.disabled = false;
   });
@@ -3168,10 +3184,10 @@ if (typeof module !== 'undefined') module.exports = CF;
   $('[data-logout-all]').addEventListener('click', async e => {
     const b = e.currentTarget;
     await busy(b, 'Signing out…', async () => {
-      await api('POST', '/api/security/logout_all');
-      signedIn = false;
-      clearInterval(pollTimer);
-      showSignin('You were signed out everywhere.');
+      const r = await api('POST', '/api/security/logout_all');
+      if (r.status === 200 && r.json && r.json.ok) { secErr.hidden = true; showSignin('You were signed out everywhere.'); return; }
+      if (!signedIn) return;   // 401: the session had already expired; sign-in is showing
+      secErr.textContent = errText(r); secErr.hidden = false;   // still signed in here
     });
   });
 
@@ -3180,17 +3196,21 @@ if (typeof module !== 'undefined') module.exports = CF;
     if (!window.confirm('Restart the clock now? The page will be offline for a moment.')) return;
     const b = e.currentTarget, c = cards.system;
     await busy(b, 'Restarting…', async () => {
+      pausePoll();
       const r = await api('POST', '/api/system/restart');
-      if (r.status === 200 && r.json && r.json.ok) toast('The clock is restarting…');
-      else showErr(c, errText(r));
+      if (r.status === 200 && r.json && r.json.ok) { resumePoll(RESTART_QUIET_MS); toast('The clock is restarting…'); }
+      else { resumePoll(); if (signedIn) showErr(c, errText(r)); }
     });
   });
   $('[data-backup]').addEventListener('click', async e => {
     const b = e.currentTarget, c = cards.system;
-    await busy(b, 'Preparing…', async () => {
+    if (uploading) { showErr(c, UPDATING); return; }
+    await busy(b, 'Preparing…', () => enqueue(() => noAbortTimeout((async () => {   // raw fetch (a file), still through the one-request queue
+      const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = ctl ? setTimeout(() => ctl.abort(), 8000) : 0;
       try {
-        const r = await fetch('/api/system/backup', { credentials: 'same-origin' });
-        if (r.status === 401) { showSignin(); return; }   // session died (raw fetch: not via api())
+        const r = await fetch('/api/system/backup', { credentials: 'same-origin', signal: ctl ? ctl.signal : undefined });
+        if (r.status === 401) { showSignin(EXPIRED); return; }   // session died (raw fetch: not via api())
         if (!r.ok) { showErr(c, 'Backup failed (HTTP ' + r.status + ').'); return; }
         const blob = await r.blob();
         const a = document.createElement('a');
@@ -3200,7 +3220,8 @@ if (typeof module !== 'undefined') module.exports = CF;
         setTimeout(() => URL.revokeObjectURL(a.href), 4000);
         toast('Backup downloaded.');
       } catch (err) { showErr(c, 'Can’t reach the clock.'); }
-    });
+      finally { clearTimeout(timer); }
+    })(), 8000, () => showErr(c, 'Can’t reach the clock.'))));
   });
   const restFile = $('[data-restore-file]'), restGo = $('[data-restore-go]'), restErr = $('[data-restore-err]');
   let restData = null;
@@ -3222,7 +3243,11 @@ if (typeof module !== 'undefined') module.exports = CF;
       const r = await api('POST', '/api/system/restore', restData);
       if (r.status === 200 && r.json && r.json.ok) { toast('Settings restored.'); hideErr(c); await refresh(); }
       else if (r.status === 400 && r.json && r.json.error === 'bad_backup') { restErr.textContent = 'The clock rejected that backup file.'; restErr.hidden = false; }
-      else showErr(c, errText(r));
+      else if (r.status === 400 && r.json && r.json.error === 'bad_value') {
+        restErr.textContent = 'The clock rejected a value in that backup' + (r.json.field ? ' (' + r.json.field + ')' : '') + '; nothing was restored.';
+        restErr.hidden = false;
+      }
+      else if (signedIn) showErr(c, errText(r));
     });
   });
   const resetOpen = $('[data-reset-open]'), resetBox = $('[data-reset-box]');
@@ -3245,16 +3270,45 @@ if (typeof module !== 'undefined') module.exports = CF;
     $('.fname', fwFile.closest('.filepick')).textContent = f ? f.name : 'No file chosen';
     fwGo.disabled = !f; fwErr.hidden = true;
   });
-  fwGo.addEventListener('click', () => {
+  function firstByte(f) {   // the file's first byte (undefined if empty); null if it can't be read at all
+    const b = f.slice(0, 1);
+    const viaReader = () => new Promise(res => {   // older Safari/Chrome: no Blob.arrayBuffer()
+      try {
+        const rd = new FileReader();
+        rd.onload = () => res(new Uint8Array(rd.result)[0]);
+        rd.onerror = () => res(null);
+        rd.readAsArrayBuffer(b);
+      } catch (e) { res(null); }
+    });
+    if (typeof b.arrayBuffer !== 'function') return viaReader();
+    return b.arrayBuffer().then(a => new Uint8Array(a)[0], viaReader);
+  }
+  const FW_MAX = 1310720;   // the OTA slot size; the clock answers 413 too_large above it
+  const FW_TOO_LARGE = 'That file is too large for this clock.', FW_BAD = 'That file is not valid firmware for this clock.';
+  fwGo.addEventListener('click', async () => {
     const f = fwFile.files[0];
-    if (!f) return;
+    if (!f || fwGo.disabled) return;
+    fwGo.disabled = true;   // at once: a double-click must not start a second upload
     const lb = $('.lb', fwGo);
-    fwGo.disabled = true; fwErr.hidden = true; fwProg.hidden = false;
+    const fail = msg => { fwErr.textContent = msg; fwErr.hidden = false; };
+    // Pre-checks: the clock rejects these early, which a browser mid-upload often reports as a network error.
+    if (f.size > FW_MAX) { fail(FW_TOO_LARGE); fwGo.disabled = false; return; }
+    const magic = await firstByte(f);
+    if (magic !== null && magic !== 0xE9) { fail(FW_BAD); fwGo.disabled = false; return; }   // every ESP32 app image starts with 0xE9 (unreadable: not checked)
+    fwErr.hidden = true; fwProg.hidden = false;
     $('i', fwProg).style.width = '0%';
+    pausePoll();   // the upload holds the clock's one connection for minutes
+    uploading = true;   // until done(): saves and actions are refused with "Wait for the update to finish"
+    let release = null, finished = false;
+    const done = quietMs => {   // once per upload, whichever way it ends: frees the queue and the block
+      if (finished) return;
+      finished = true; fwProg.hidden = true; uploading = false; if (release) release(); resumePoll(quietMs);
+    };
     const xhr = new XMLHttpRequest();   // XHR because fetch has no upload-progress events
     const fd = new FormData();
     fd.append('file', f);
     xhr.open('POST', '/api/firmware');
+    xhr.timeout = 300000;   // ~1.2 MB over a weak link plus flashing: generous, but never forever
     xhr.upload.onprogress = e => {
       if (e.lengthComputable) {
         const p = Math.round(e.loaded / e.total * 100);
@@ -3264,27 +3318,30 @@ if (typeof module !== 'undefined') module.exports = CF;
     };
     xhr.onload = () => {
       let j = null; try { j = JSON.parse(xhr.responseText); } catch (e) { /* ignore */ }
-      fwProg.hidden = true;
-      if (xhr.status === 401) { lb.textContent = 'Upload and install'; fwGo.disabled = false; showSignin(); return; }   // session died
+      if (xhr.status === 401) { done(); lb.textContent = 'Upload and install'; fwGo.disabled = false; showSignin(EXPIRED); return; }   // session died
       if (xhr.status === 200 && j && j.ok) {
+        done(RESTART_QUIET_MS);   // it reboots into the new firmware
         toast('Firmware installed — the clock is restarting…');
         lb.textContent = 'Uploading…';   // stays disabled: the clock is rebooting into it
         return;
       }
+      done();
       lb.textContent = 'Upload and install';
       fwGo.disabled = false;
-      if (xhr.status === 400) fwErr.textContent = 'That file is not valid firmware for this clock.';
-      else if (xhr.status === 413) fwErr.textContent = 'That file is too large for this clock.';
-      else if (xhr.status === 409) fwErr.textContent = 'The clock is busy right now. Try again in a moment.';
-      else fwErr.textContent = 'Upload failed (HTTP ' + xhr.status + ').';
-      fwErr.hidden = false;
+      if (xhr.status === 400) fail(FW_BAD);
+      else if (xhr.status === 413) fail(FW_TOO_LARGE);
+      else if (xhr.status === 503) fail('The clock could not write the update, so it keeps the current firmware. Try again in a moment; if it keeps failing, restart the clock first.');
+      else fail('Upload failed (HTTP ' + xhr.status + ').');
     };
-    xhr.onerror = () => {
-      fwProg.hidden = true;
+    xhr.onerror = xhr.ontimeout = xhr.onabort = () => {
+      done();
       lb.textContent = 'Upload and install'; fwGo.disabled = false;
-      fwErr.textContent = 'Can’t reach the clock during the upload.'; fwErr.hidden = false;
+      fail('Can’t reach the clock during the upload.');
     };
-    xhr.send(fd);
+    enqueue(() => new Promise(res => {   // after any request already in flight
+      release = res;
+      try { xhr.send(fd); } catch (e) { xhr.onerror(); }
+    }));
   });
 
   /* ---------- sign-in (section 0) ---------- */
@@ -3294,13 +3351,16 @@ if (typeof module !== 'undefined') module.exports = CF;
   function siNote(msg) { siErrText.textContent = msg; siErr.hidden = !msg; }
   function showSignin(msg) {
     signedIn = false;
+    stopPolling();
+    hideHost(); hideAp();   // forget any revealed password
+    $('#loading').hidden = true;
     $('#app').hidden = true;
     signin.hidden = false;
     siPw.value = '';
     siNote(msg || '');
     siPw.focus();
   }
-  function hideSignin() { signin.hidden = true; $('#app').hidden = false; }
+  function hideSignin() { $('#loading').hidden = true; signin.hidden = true; $('#app').hidden = false; }
   function lockCountdown(sec) {
     clearInterval(lockTimer);
     siBtn.disabled = true;
@@ -3337,55 +3397,83 @@ if (typeof module !== 'undefined') module.exports = CF;
         siNote('Wrong password. ' + (n == null ? '' : n + (n === 1 ? ' try' : ' tries') + ' left before a 60 s lock.'));
       } else if (r.status === 423 && r.json && r.json.error === 'locked') {
         lockFor = r.json.retry_after_s || 60;
-      } else if (r.status === 400) siNote('The clock refused that sign-in request.');
-      else siNote('Can’t reach the clock.');
+      } else if (r.status === 0) siNote('Can’t reach the clock.');
+      else siNote('The clock refused that sign-in request (HTTP ' + r.status + ').');   // 400, or 403/415 (cross-site guard)
     });
     if (lockFor) lockCountdown(lockFor);
   });
   $('[data-si-recover]').addEventListener('click', async e => {
     const b = e.currentTarget;
     await busy(b, 'Asking…', async () => {
-      const r = await api('POST', '/api/recover');
+      const r = await api('POST', '/api/recover', {});   // a JSON body: the clock wants Content-Type application/json
       if (r.status === 200 && r.json && r.json.ok) $('[data-si-note]').textContent = 'The password is on the clock’s screen for 60 s.';
       else if (r.status === 429) $('[data-si-note]').textContent = 'Wait ' + ((r.json && r.json.retry_after_s) || 10) + ' s before asking again.';
-      else $('[data-si-note]').textContent = 'Can’t reach the clock.';
+      else $('[data-si-note]').textContent = errText(r);
     });
   });
 
   /* ---------- boot + polling ---------- */
+  // Requests run one after another (the clock serves one connection at a time). A 401 is
+  // handled inside api() (back to sign-in), so these just stop.
+  async function getSettings() {   // GET /api/settings, applied unless a save made it stale
+    const mySeq = ++seq;
+    const se = await api('GET', '/api/settings');
+    if (se.status === 200 && se.json) applySettings(se.json, mySeq);
+    return se;
+  }
   async function refresh() {
-    const [st, se] = await Promise.all([api('GET', '/api/status'), api('GET', '/api/settings')]);
-    if (st.status === 401) { showSignin(); return; }
+    const st = await api('GET', '/api/status');
+    if (!signedIn) return;
     if (st.status === 200 && st.json) { status = st.json; renderStatus(); }
     else if (st.status === 0) showErr(cards.status, 'Can’t reach the clock.');
-    if (se.status === 200 && se.json) applySettings(se.json);
+    await getSettings();
   }
-  async function loadAll() {
-    const [st, se, sw, sx] = await Promise.all([api('GET', '/api/status'), api('GET', '/api/settings'), api('GET', '/api/weather'), api('GET', '/api/wifi')]);
-    if (st.status === 401 || se.status === 401) { showSignin(); return; }
-    if (st.status === 200) { status = st.json; renderStatus(); }
-    if (se.status === 200 && se.json) applySettings(se.json, true);
-    if (sw.status === 200) { weather = sw.json; renderWeather(); }
-    if (sx.status === 200 && sx.json) { wifi = sx.json; renderWifi(); }
-    loadHost();
-    clearInterval(pollTimer);
-    pollTimer = setInterval(poll, 2000);
+  async function loadAll(probe) {   // probe: the start() /api/status answer, reused instead of asking again
+    const st = probe && probe.status === 200 && probe.json ? probe : await api('GET', '/api/status');
+    if (!signedIn) return;
+    if (st.status === 200 && st.json) { status = st.json; renderStatus(); }
+    const se = await getSettings();
+    if (!signedIn) return;
+    const sw = await api('GET', '/api/weather');
+    if (sw.status === 200 && sw.json) { weather = sw.json; renderWeather(); }
+    if (!signedIn) return;
+    startPolling(st.status === 200 && se.status === 200 ? POLL_MS : backoffMs(1));
   }
-  async function poll() {
-    if (!signedIn || document.hidden) return;
-    const [st, se] = await Promise.all([api('GET', '/api/status'), api('GET', '/api/settings')]);
-    if (st.status === 401) { showSignin(); return; }   // session died (e.g. sign-out-everywhere elsewhere, restart)
+
+  /* Polling: the next poll is scheduled only after the previous one finished, 2 s apart;
+     after failures 4 s, 8 s, then 15 s. pausePoll()/resumePoll() bracket work that keeps the
+     clock busy (scan, join, restart, firmware upload). pollGen retires a stale chain. */
+  const POLL_MS = 2000, POLL_MAX_MS = 15000, RESTART_QUIET_MS = 10000;
+  const backoffMs = fails => Math.min(POLL_MAX_MS, POLL_MS * Math.pow(2, fails));
+  function stopPolling() { pollGen++; clearTimeout(pollTimer); pollTimer = 0; }
+  function startPolling(firstMs) { stopPolling(); pollFails = 0; const gen = pollGen; pollTimer = setTimeout(() => poll(gen), firstMs); }
+  function pausePoll() { pollPaused++; }
+  function resumePoll(afterMs) { setTimeout(() => { pollPaused = Math.max(0, pollPaused - 1); }, afterMs || 0); }
+  async function poll(gen) {
+    if (gen !== pollGen || !signedIn) return;
+    let ok = true;
+    if (!document.hidden && !pollPaused) ok = await pollOnce();
+    if (gen !== pollGen || !signedIn) return;   // signed out (or restarted) meanwhile
+    pollFails = ok ? 0 : pollFails + 1;
+    pollTimer = setTimeout(() => poll(gen), ok ? POLL_MS : backoffMs(pollFails));
+  }
+  async function pollOnce() {   // true when the clock answered
+    const st = await api('GET', '/api/status');
+    if (!signedIn) return false;   // session died (e.g. expired, sign-out-everywhere elsewhere)
     if (st.status === 200 && st.json) { status = st.json; renderStatus(); hideErr(cards.status); }
-    else if (st.status === 0) showErr(cards.status, 'Can’t reach the clock.');
-    if (se.status === 200 && se.json) applySettings(se.json);
+    else { if (st.status === 0) showErr(cards.status, 'Can’t reach the clock.'); return false; }
+    if (pollPaused) return true;   // paused meanwhile: leave the clock alone
+    const se = await getSettings();
+    if (!signedIn || se.status !== 200) return false;
     if (++pollCount % 3 === 0) {   // weather every ~6 s is plenty
       const sw = await api('GET', '/api/weather');
       if (sw.status === 200 && sw.json) { weather = sw.json; renderWeather(); }
     }
+    return true;
   }
-  async function boot() {
+  async function boot(probe) {
     $('#app').hidden = false;
-    await loadAll();
+    await loadAll(probe);
   }
 
   /* ---------- start: probe the session ---------- */
@@ -3394,7 +3482,7 @@ if (typeof module !== 'undefined') module.exports = CF;
     if (r.status === 200) {
       signedIn = true;
       hideSignin();
-      await boot();
+      await boot(r);
     } else if (r.status === 0) {
       showSignin('Can’t reach the clock. Check that it is on and connected to your Wi-Fi.');
     } else {

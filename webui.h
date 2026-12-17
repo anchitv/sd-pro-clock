@@ -32,10 +32,14 @@
 // static 12 x 92 B array (1,104 B — inside the task-4 brief's ~1.2 KB
 // criterion; stage-5 static tally +2,368 B of ~3 KB) and the firmware upload
 // streams through HEAP buffers (1,024 B chunk + 256 B sliding tail) that are
-// freed on every path — no new static RAM for OTA.
+// freed on every path — no new static RAM for OTA. Review fixes (2026-12)
+// add ~0.6 KB to G: 64-bit session times (+64 B: 4 x 56 B slots) and the
+// LockoutTable (520 B on RV32 — 8 x 40 B entries + the 20-entry failure ring;
+// static_assert'ed in webui_logic.h) instead of one 8-byte Lockout.
 
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -46,9 +50,10 @@
 #include <esp_random.h>         // esp_fill_random (session tokens)
 #include <esp_system.h>         // esp_get_free_heap_size / esp_get_minimum_free_heap_size
 #include <esp_heap_caps.h>      // heap_caps_get_largest_free_block
+#include <esp_timer.h>          // esp_timer_get_time (64-bit session clock)
 #include <esp_netif.h>          // esp_netif_get_handle_from_ifkey / get_ip_info (read-only)
 #include <esp_netif_ip_addr.h>  // esp_ip4_addr1..4 byte accessors
-#include <esp_wifi.h>           // task 4 wifi routes: esp_wifi_get_config / scan. The yaml ALSO
+#include <esp_wifi.h>           // task 4 wifi routes: the scan. The yaml ALSO
                                 // lists <esp_wifi.h> as a system include (for the frame interval's
                                 // status snapshot); including it here makes webui.h self-contained
                                 // — the include guard makes the double include a no-op (same TU).
@@ -58,6 +63,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
+#include "esphome/core/application.h"      // esphome::App.get_name() (Host check)
 #include "esphome/core/hal.h"              // esphome::millis()
 #include "esphome/core/version.h"          // ESPHOME_VERSION
 #include "esphome/core/build_info_data.h"  // esphome::ESPHOME_BUILD_TIME_STR
@@ -119,23 +125,28 @@ struct NightSettings {
 struct CycleSettings {
   int interval_s{10};  // one of 5/10/15/30/60
   bool faces[4]{true, true, true, true};
-  int show_for{0};  // 0 Digital / 1 Analog / 2 Weather / 3 Dashboard
+  int show_for{0};  // 0 Digital / 1 Analog / 2 Weather
 };
 
 // Status snapshot for GET /api/status. The loop task (T3) refreshes the scalars
 // every tick under G.lock; wifi_ssid is a plain array — writers and readers
-// touch it under G.lock only. face/render_as use -1 as "unknown" -> the JSON
-// shows "". face: 0 Digital, 1 Analog, 2 Weather, 3 Cycle, 4 Dashboard (the
-// yaml select order). render_as: 0 digital, 1 analog, 2 weather, 3 dashboard.
+// touch it under G.lock only. wifi_ssid is the SSID of the access point the
+// station is associated with ("" when not associated); wifi_rssi is only
+// meaningful while wifi_rssi_valid (both filled from esp_wifi_sta_get_ap_info).
+// face/render_as use -1 as "unknown" -> the JSON shows "". face: 0 Digital,
+// 1 Analog, 2 Weather, 3 Cycle, 4 Dashboard (the yaml select order).
+// render_as: 0 digital, 1 analog, 2 weather, 3 dashboard.
 struct StatusSnap {
   std::atomic<int16_t> chip_temp_x10{0};     // chip temperature x10 degC (523 = 52.3)
   std::atomic<bool> chip_temp_valid{false};  // false -> chip_temp_c is null in the JSON
   std::atomic<bool> ha_connected{false};
-  std::atomic<int16_t> wifi_rssi{0};  // dBm
+  std::atomic<int16_t> wifi_rssi{0};  // dBm (valid only while wifi_rssi_valid)
+  std::atomic<bool> wifi_connected{false};   // station associated with an AP
+  std::atomic<bool> wifi_rssi_valid{false};  // false -> signal is null in the JSON
   std::atomic<int8_t> face{-1};       // -1 unknown -> ""
   std::atomic<int8_t> render_as{-1};  // -1 unknown -> ""
   std::atomic<bool> image{false};     // a dashboard picture is shown
-  char wifi_ssid[33]{0};              // NUL-terminated, <=32 chars (under G.lock)
+  char wifi_ssid[33]{0};              // associated AP's SSID, NUL-terminated, <=32 chars (under G.lock)
 };
 
 // Current select/appearance values for GET /api/settings (plan D4). The fields
@@ -210,7 +221,7 @@ struct Pending {
   bool night_to_min{false};     int night_to_min_v{0};       // 0..1439
   bool night_brightness{false}; int night_brightness_v{10};  // 0..kBrightnessCap
   bool cycle_interval_s{false}; int cycle_interval_s_v{10};  // 5/10/15/30/60
-  bool cycle_show_for{false};   int cycle_show_for_v{0};     // 0..3
+  bool cycle_show_for{false};   int cycle_show_for_v{0};     // 0..2
   bool cycle_face[4]{false};    int cycle_face_v[4]{0};      // 0/1 each
   void clear() { *this = Pending(); }
 };
@@ -223,8 +234,10 @@ struct GState {
   StatusSnap status;
   SelectSnap select;           // loop-refreshed contract values for GET /api/settings
   WeatherSnap weather;         // loop-refreshed weather snapshot for GET /api/weather
-  Sessions sessions;          // webui_logic: 4 slots, evict-oldest (server task only in practice)
-  Lockout lockout;            // webui_logic: 5 fails -> 60 s lock (server task only in practice)
+  Sessions sessions;          // webui_logic: 4 slots, evict-oldest, 1 h idle / 24 h max
+                              // (server task, plus on_password_reset from the loop task)
+  LockoutTable lockout;       // webui_logic: per client IP, 5 fails -> 60 s lock; plus 20 fails per
+                              // rolling 60 s across all clients -> 60 s global lock (server task only)
   uint32_t last_show_ms{0};   // /api/recover rate limit; 0 = never shown
   int user_brightness{70};    // loop-published look.user_brightness (0..kBrightnessCap) for
                               // GET /api/settings + backup; 70 = the default until the first tick
@@ -238,16 +251,22 @@ struct GState {
   const char *ap_password{nullptr};       // set once by init(); task 4's wifi routes read it
   const char *weather_entity{""};         // set once by init(); GET /api/weather's "entity"
 };
-static GState G;
+inline GState G;
 
 // ---------------------------------------------------------------------------
 // Small helpers (server task only)
 // ---------------------------------------------------------------------------
 
 inline constexpr const char *kCookieName = "session";
+inline constexpr const char *kApSsid = "SD-Pro-Clock";  // the fallback hotspot's SSID: must match the
+                                                        // yaml's wifi: ap: ssid (coupled by comment
+                                                        // only — change BOTH). /api/wifi + /api/status
 inline constexpr size_t kJsonBodyCap = 1024;     // max request body parsed: login/password <200 B;
                                                  // settings/restore bodies fit (~400 B max — task 3a).
-inline constexpr uint32_t kRecoverMinMs = 10000;  // /api/recover rate limit (plan D1: one per 10 s)
+inline constexpr uint32_t kRecoverMinMs = 60000;  // /api/recover rate limit: one per 60 s. Must be >= the
+                                                  // password overlay's on-screen time (60 s, the yaml's
+                                                  // show_pw_until = now_ms + 60000), else an unauthenticated
+                                                  // client could keep the password on screen indefinitely.
 inline constexpr uint16_t kScanMaxRecords = 12;   // wifi scan: static record slots. sizeof(wifi_ap_record_t)
                                                   // is 92 B on this target (measured with the build's RISC-V
                                                   // toolchain): 12 x 92 = 1,104 B, inside the task-4 brief's
@@ -268,17 +287,24 @@ inline uint32_t now_ms() { return esphome::millis(); }
 
 // JSON response with the contract's content type; `extra` is inserted before
 // Connection: close (Set-Cookie etc.). The reason table covers every code this
-// file answers with — geekdisp::respond's table does not know 423/429/503.
+// file answers with (and 304/404 for completeness); an unlisted code gets the
+// generic "Error" rather than a wrong specific phrase.
 inline void respond(int fd, int code, const std::string &body, const char *extra = "") {
   const char *reason =
       code == 200 ? "OK"
       : code == 204 ? "No Content"
+      : code == 304 ? "Not Modified"
       : code == 400 ? "Bad Request"
       : code == 401 ? "Unauthorized"
+      : code == 403 ? "Forbidden"
+      : code == 404 ? "Not Found"
+      : code == 409 ? "Conflict"
+      : code == 413 ? "Payload Too Large"
+      : code == 415 ? "Unsupported Media Type"
       : code == 423 ? "Locked"
       : code == 429 ? "Too Many Requests"
       : code == 503 ? "Service Unavailable"
-                    : "Bad Request";
+                    : "Error";
   char head[320];
   int n = snprintf(head, sizeof(head),
                    "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %u\r\n%s"
@@ -331,9 +357,10 @@ inline const char *render_as_name(int8_t r) {
   return kNames[r];
 }
 
-// Appends an x10 snapshot value as a one-decimal JSON number WITHOUT printf
-// %f — this build's newlib-nano has no float printf (CONFIG_NEWLIB_NANO_FORMAT=y;
-// task 2b report §4). 215 -> "21.5", -5 -> "-0.5". Used by /api/status
+// Appends an x10 snapshot value as a one-decimal JSON number with integer
+// arithmetic only (written when the build used newlib-nano, which had no float
+// printf — task 2b report §4; kept: it needs no float formatting either way).
+// 215 -> "21.5", -5 -> "-0.5". Used by /api/status
 // (chip_temp_c) and /api/weather (temp/humidity/wind/el).
 inline void append_x10(std::string &out, int16_t v) {
   int x = v;
@@ -356,7 +383,7 @@ inline void append_x10_or_null(std::string &out, bool valid, int16_t v) {
 // Request bodies: read_json_body (socket side) + webui_logic's JSON parsers.
 //
 // JSON PARSING (task 3a): every body parser lives in webui_logic.h sections
-// 7-8 — host-tested (447 checks): json_get_string/number/bool/object for
+// 7-8 — host-tested (tests/test_webui_logic.cpp): json_get_string/number/bool/object for
 // single top-level members, json_get_dotted for nested access, and
 // json_settings_leaves for the settings/restore leaf flattening. webui.h's
 // former local string extractor is DELETED: its semantics were copied into
@@ -385,14 +412,21 @@ inline bool read_json_body(int fd, const char *head, const char *&pre, size_t &p
   return true;
 }
 
-// Session gate for the gated routes: Cookie -> sessions_lookup; a miss answers
-// 401 bad_credentials. The page treats ANY 401 as "session died -> sign in",
-// which is why session misses share the login-failure slug.
+// 64-bit ms since boot for the session table (never wraps; millis() would
+// after ~49.7 days).
+inline uint64_t now_ms64() { return (uint64_t) (esp_timer_get_time() / 1000); }
+
+// Session gate for the gated routes: Cookie -> sessions_check (expired
+// sessions die here: 1 h idle / 24 h after sign-in; a hit restarts the idle
+// timer); a miss answers 401 bad_credentials. The page treats ANY 401 as
+// "session died -> sign in", which is why session misses share the
+// login-failure slug.
 inline bool require_session(int fd, const char *head) {
   const std::string tok = parse_cookie(geekdisp::header(head, "Cookie"), kCookieName);
+  const uint64_t now = now_ms64();
   bool ok;
   xSemaphoreTake(G.lock, portMAX_DELAY);
-  ok = sessions_lookup(G.sessions, tok.c_str()) >= 0;
+  ok = sessions_check(G.sessions, tok.c_str(), now) >= 0;
   xSemaphoreGive(G.lock);
   if (!ok) respond(fd, 401, json_err(slug::kBadCredentials));
   return ok;
@@ -411,7 +445,11 @@ inline std::string host_string(const std::string &password) {
 //   "night" = "<on>,<from_min>,<to_min>,<brightness>"       e.g. "1,1320,360,10"
 //   "cycle" = "<interval_s>,<f0>,<f1>,<f2>,<f3>,<show_for>" e.g. "10,1,1,1,1,0"
 // Values are range-checked with validate_setting on load; a malformed record
-// falls back to the struct defaults. Callers hold G.lock when mutating
+// falls back to the struct defaults. Two values are repaired instead of
+// rejected, so a record written by older firmware keeps working: night
+// brightness above kBrightnessCap is clamped to the cap (as the day
+// brightness is in nvs_load_brightness), and cycle show_for 3 (the old
+// Dashboard choice, no longer offered) becomes 0. Callers hold G.lock when mutating
 // G.night / G.cycle (the save helpers take plain values, so the NVS write does
 // not have to happen under the lock).
 // ---------------------------------------------------------------------------
@@ -423,7 +461,9 @@ inline void nvs_load_night_cycle() {  // call under G.lock (writes G.night/G.cyc
   size_t len = sizeof(buf);
   if (nvs_get_str(h, "night", buf, &len) == ESP_OK) {
     int on = 0, from = 0, to = 0, bri = 0;
-    if (sscanf(buf, "%d,%d,%d,%d", &on, &from, &to, &bri) == 4 &&
+    const int got = sscanf(buf, "%d,%d,%d,%d", &on, &from, &to, &bri);
+    if (got == 4 && bri > kBrightnessCap && bri <= 99) bri = kBrightnessCap;  // 0-99 hardware scale
+    if (got == 4 &&
         validate_setting("night.on", on) && validate_setting("night.from_min", from) &&
         validate_setting("night.to_min", to) && validate_setting("night.brightness", bri)) {
       G.night.on = on != 0;
@@ -435,7 +475,9 @@ inline void nvs_load_night_cycle() {  // call under G.lock (writes G.night/G.cyc
   len = sizeof(buf);
   if (nvs_get_str(h, "cycle", buf, &len) == ESP_OK) {
     int iv = 0, f0 = 0, f1 = 0, f2 = 0, f3 = 0, sf = 0;
-    if (sscanf(buf, "%d,%d,%d,%d,%d,%d", &iv, &f0, &f1, &f2, &f3, &sf) == 6 &&
+    const int got = sscanf(buf, "%d,%d,%d,%d,%d,%d", &iv, &f0, &f1, &f2, &f3, &sf);
+    if (sf == 3) sf = 0;
+    if (got == 6 &&
         validate_setting("cycle.interval_s", iv) && validate_setting("cycle.faces.0", f0) &&
         validate_setting("cycle.faces.1", f1) && validate_setting("cycle.faces.2", f2) &&
         validate_setting("cycle.faces.3", f3) && validate_setting("cycle.show_for", sf)) {
@@ -644,16 +686,28 @@ inline bool apply_settings_leaves(const SettingsLeaves &lv, std::vector<std::str
 // GET / — the settings page: zlib-deflate stream straight from rodata in
 // <=512 B chunks (no RAM copy). Until task 6 generates web/web_page.h:
 // 503 {"ok":false,"error":"page_not_built"}. No auth (the page has no secrets;
-// sign-in is client-side — plan D1).
-inline bool route_page(int fd) {
+// sign-in is client-side — plan D1). Revalidated on every load
+// (Cache-Control: no-cache) against PAGE_ETAG, the page hash web_page.h
+// carries: an If-None-Match equal to it answers 304 with no body, so a
+// reload costs one round trip instead of the ~60 KB page.
+inline bool route_page(int fd, const char *head) {
 #if WEBUI_PAGE_BUILT
-  char head[256];
-  const int n = snprintf(head, sizeof(head),
+  if (trim_ws(geekdisp::header(head, "If-None-Match")) == PAGE_ETAG) {
+    char nm[160];
+    const int n = snprintf(nm, sizeof(nm),
+                           "HTTP/1.1 304 Not Modified\r\nETag: %s\r\nCache-Control: no-cache\r\n"
+                           "Connection: close\r\n\r\n",
+                           PAGE_ETAG);
+    geekdisp::send_all(fd, nm, (size_t) n);
+    return true;
+  }
+  char hdr[256];
+  const int n = snprintf(hdr, sizeof(hdr),
                          "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
                          "Content-Encoding: deflate\r\nContent-Length: %u\r\n"
-                         "Cache-Control: no-cache\r\nConnection: close\r\n\r\n",
-                         (unsigned) PAGE_DEFLATED_LEN);
-  geekdisp::send_all(fd, head, (size_t) n);
+                         "Cache-Control: no-cache\r\nETag: %s\r\nConnection: close\r\n\r\n",
+                         (unsigned) PAGE_DEFLATED_LEN, PAGE_ETAG);
+  geekdisp::send_all(fd, hdr, (size_t) n);
   const uint8_t *p = PAGE_DEFLATED;
   size_t left = PAGE_DEFLATED_LEN;
   while (left > 0) {
@@ -663,6 +717,7 @@ inline bool route_page(int fd) {
     left -= chunk;
   }
 #else
+  (void) head;
   respond(fd, 503, json_err(slug::kPageNotBuilt));
 #endif
   return true;
@@ -676,20 +731,52 @@ inline bool route_favicon(int fd) {
   return true;
 }
 
+// The client's IPv4 address (network byte order), the lockout table key; 0
+// ("unknown", one shared entry) if getpeername fails. geekdisp listens on an
+// AF_INET socket, so the peer is always a sockaddr_in.
+inline uint32_t peer_ipv4(int fd) {
+  struct sockaddr_in sa {};
+  socklen_t len = sizeof(sa);
+  if (::getpeername(fd, (struct sockaddr *) &sa, &len) != 0 || sa.sin_family != AF_INET) return 0;
+  return sa.sin_addr.s_addr;
+}
+
+// POST /api/login and /api/recover: the body must be declared
+// application/json, else 415 bad_content_type (a cross-site page can only
+// send that type after a CORS preflight, which the clock never grants — so a
+// foreign page cannot drive these unauthenticated routes). true = rejected.
+inline bool reject_non_json(int fd, const char *head) {
+  if (content_type_is_json(geekdisp::header(head, "Content-Type"))) return false;
+  respond(fd, 415, json_err(slug::kBadContentType));
+  return true;
+}
+
 // POST /api/login {"username","password"} — no auth (this IS the auth).
-// Order (plan D1 + task 2a semantics): lockout check FIRST (423 locked +
+// Order (plan D1 + task 2a semantics): Content-Type check (415
+// bad_content_type); then the lockout check for THIS client's IP (423 locked +
 // retry_after_s); then body/JSON/username (400 bad_request); then the password
-// against NVS, constant-time; failure -> lockout_on_failure -> 401
-// bad_credentials + tries_left (423 locked when this failure trips the lock);
-// success -> lockout_on_success + esp_fill_random(16) -> session token +
-// Set-Cookie (session cookie: no Max-Age; HttpOnly; SameSite=Strict; Path=/)
-// + {"ok":true}. An empty stored password (NVS unreadable) never matches.
+// against NVS, constant-time; failure -> lockout_on_failure for the client's
+// IP -> 401 bad_credentials + tries_left (423 locked when this failure trips
+// a lock); success -> lockout_on_success (frees the client's entry) +
+// esp_fill_random(16) -> session token + Set-Cookie (session cookie: no
+// Max-Age; HttpOnly; SameSite=Strict; Path=/) + {"ok":true}. An empty stored
+// password (NVS unreadable) never matches. The lockout (webui_logic
+// LockoutTable) is per client IP — one host's failures do not lock out the
+// others — with a global ceiling of 20 failures per rolling 60 s across all
+// clients (60 s lock for everyone): at most 20 failed password checks per
+// rolling 60 s however many addresses an attacker uses; in exchange a LAN host can
+// keep the owner locked out for as long as it keeps failing (a cross-site
+// page cannot: application/json only). A locked or recently failing entry
+// is never evicted; when no slot is free or idle, a new client gets 423 too.
 inline bool route_login(int fd, const char *head, const char *&pre, size_t &pre_len) {
-  const uint32_t now = now_ms();
+  if (reject_non_json(fd, head)) return true;
+  const uint64_t now = now_ms64();  // the lockout uses the never-wrapping clock too; this
+                                    // early `now` only serves the pre-check (locks only relax)
+  const uint32_t ip = peer_ipv4(fd);
   {
     xSemaphoreTake(G.lock, portMAX_DELAY);
-    const bool locked = lockout_locked(G.lockout, now);
-    const uint32_t retry = lockout_retry_after_s(G.lockout, now);
+    const bool locked = lockout_locked(G.lockout, ip, now);
+    const uint32_t retry = lockout_retry_after_s(G.lockout, ip, now);
     xSemaphoreGive(G.lock);
     if (locked) {
       respond(fd, 423, json_err_retry_after(slug::kLocked, retry));
@@ -718,16 +805,19 @@ inline bool route_login(int fd, const char *head, const char *&pre, size_t &pre_
   char tok[33] = {0};
   {
     xSemaphoreTake(G.lock, portMAX_DELAY);
+    // A FRESH time for the outcome: the body read above can take seconds, and
+    // a stale `now` would date the failure (and every lock it starts) early.
+    const uint64_t t_done = now_ms64();
     if (ok) {
-      lockout_on_success(G.lockout);
+      lockout_on_success(G.lockout, ip);
       uint8_t rand16[16];
       esp_fill_random(rand16, sizeof(rand16));
-      sessions_issue(G.sessions, rand16, now, tok);
+      sessions_issue(G.sessions, rand16, t_done, tok);
     } else {
-      lockout_on_failure(G.lockout, now);
-      now_locked = lockout_locked(G.lockout, now);
-      retry = lockout_retry_after_s(G.lockout, now);
-      tries = lockout_tries_left(G.lockout);
+      lockout_on_failure(G.lockout, ip, t_done);
+      now_locked = lockout_locked(G.lockout, ip, t_done);
+      retry = lockout_retry_after_s(G.lockout, ip, t_done);
+      tries = lockout_tries_left(G.lockout, ip);
     }
     xSemaphoreGive(G.lock);
   }
@@ -744,18 +834,22 @@ inline bool route_login(int fd, const char *head, const char *&pre, size_t &pre_
   return true;
 }
 
-// POST /api/recover — NO auth (the forgotten-password path): rate-limited to
-// one per 10 s (429 rate_limited + retry_after_s); otherwise sets
-// geekdisp::S.show_pw_req (the loop shows the password overlay for 60 s, plan
-// D5 — task 3 consumes the edge) and answers {"ok":true}. The body is ignored.
-inline bool route_recover(int fd) {
+// POST /api/recover — NO auth (the forgotten-password path): Content-Type
+// must be application/json (415 bad_content_type); rate-limited to one per
+// kRecoverMinMs = 60 s, the overlay's own length, so the password is never on
+// screen longer than one overlay per minute (429 rate_limited +
+// retry_after_s); otherwise sets geekdisp::S.show_pw_req (the loop shows the
+// password overlay for 60 s, plan D5 — task 3 consumes the edge) and answers
+// {"ok":true}. The body is ignored.
+inline bool route_recover(int fd, const char *head) {
+  if (reject_non_json(fd, head)) return true;
   const uint32_t now = now_ms();
   uint32_t elapsed = 0;
   bool limited = false;
   {
     xSemaphoreTake(G.lock, portMAX_DELAY);
     // last_show_ms == 0 means "never shown": the first request is always
-    // allowed, even within 10 s of boot. Unsigned arithmetic is wrap-safe.
+    // allowed, even within 60 s of boot. Unsigned arithmetic is wrap-safe.
     elapsed = now - G.last_show_ms;
     limited = G.last_show_ms != 0 && elapsed < kRecoverMinMs;
     if (!limited) G.last_show_ms = now;
@@ -772,16 +866,20 @@ inline bool route_recover(int fd) {
 
 // GET /api/status — the frozen contract shape. Fields task 3 has not wired yet
 // come from G.status defaults (face "" / render_as "" / chip_temp_c null /
-// ha_connected false / ssid "" signal 0 / image false); name/ip/firmware/
-// uptime_s/free_heap are computed here. chip_temp_c is formatted WITHOUT
-// printf %f — this build's newlib-nano has no float printf. "stack_free" (an
+// ha_connected false / ssid "" signal null connected false / image false).
+// wifi: {"ssid":<associated AP's SSID or "">,"signal":<dBm int, or null when
+// not connected or no valid reading>,"connected":<bool>,"ap_ssid":<the
+// fallback hotspot's SSID, kApSsid — the same value /api/wifi reports, so the
+// page can show it without fetching /api/wifi and its AP password>}. name/ip/firmware/
+// uptime_s/free_heap are computed here. chip_temp_c is formatted with
+// append_x10 (integer arithmetic, no printf %f). "stack_free" (an
 // addition beyond the frozen shape; the page ignores unknown fields) is the
 // geekdisp server task's stack high-water mark in bytes (ESP-IDF FreeRTOS
 // counts stack in bytes), -1 if the task handle is missing.
 inline bool route_status(int fd, const char *head) {
   if (!require_session(fd, head)) return true;  // status carries ssid/IP/heap — gated (plan D1)
   int16_t temp_x10;
-  bool temp_valid, ha_connected, image;
+  bool temp_valid, ha_connected, image, wifi_connected, rssi_valid;
   int16_t rssi;
   int8_t face, render_as;
   char ssid[33];
@@ -791,6 +889,8 @@ inline bool route_status(int fd, const char *head) {
     temp_valid = G.status.chip_temp_valid.load();
     ha_connected = G.status.ha_connected.load();
     rssi = G.status.wifi_rssi.load();
+    wifi_connected = G.status.wifi_connected.load();
+    rssi_valid = G.status.wifi_rssi_valid.load();
     face = G.status.face.load();
     render_as = G.status.render_as.load();
     image = G.status.image.load();
@@ -804,8 +904,12 @@ inline bool route_status(int fd, const char *head) {
   out += "\",\"wifi\":{\"ssid\":\"";
   out += json_escape(std::string(ssid));
   out += "\",\"signal\":";
-  out += std::to_string((int) rssi);
-  out += "},\"uptime_s\":";
+  out += (wifi_connected && rssi_valid) ? std::to_string((int) rssi) : std::string("null");
+  out += ",\"connected\":";
+  out += wifi_connected ? "true" : "false";
+  out += ",\"ap_ssid\":\"";
+  out += json_escape(kApSsid);
+  out += "\"},\"uptime_s\":";
   out += std::to_string((unsigned long) (now_ms() / 1000));
   out += ",\"free_heap\":";
   out += std::to_string((unsigned long) esp_get_free_heap_size());
@@ -944,7 +1048,8 @@ inline bool route_backup(int fd, const char *head) {
 // error). The inner object then goes through the SAME validate+apply helper
 // as POST /api/settings (task 3a decision 5): leaf errors are 400 bad_value
 // [+ field]; success {"ok":true,"changed":[...]}. kJsonBodyCap (1024) fits
-// the ~400 B restore bodies.
+// the ~400 B restore bodies. A backup's cycle.show_for 3 (the old Dashboard
+// choice, no longer offered) is restored as 0 instead of being rejected.
 inline bool route_restore(int fd, const char *head, const char *&pre, size_t &pre_len) {
   if (!require_session(fd, head)) return true;
   std::string body;
@@ -959,12 +1064,14 @@ inline bool route_restore(int fd, const char *head, const char *&pre, size_t &pr
     respond(fd, 400, json_err(slug::kBadBackup));
     return true;
   }
-  const SettingsLeaves lv = json_settings_leaves(sub);
+  SettingsLeaves lv = json_settings_leaves(sub);
   if (!lv.ok) {
     respond(fd, 400, lv.error_field.empty() ? json_err(slug::kBadValue)
                                             : json_err_field(slug::kBadValue, lv.error_field));
     return true;
   }
+  for (auto &lf : lv.leaves)
+    if (lf.first == "cycle.show_for" && lf.second == 3) lf.second = 0;
   std::vector<std::string> changed;
   std::string bad_field;
   if (!apply_settings_leaves(lv, changed, bad_field)) {
@@ -1014,11 +1121,7 @@ inline bool route_reset(int fd, const char *head) {
   nvs_save_night(night_copy);  // OUTSIDE G.lock
   nvs_save_cycle(cycle_copy);
   nvs_save_brightness(70);     // spec 8.2: the reset default survives a restart at once
-  const std::vector<std::string> all = {
-      "face", "cycle.interval_s", "cycle.faces.0", "cycle.faces.1", "cycle.faces.2",
-      "cycle.faces.3", "cycle.show_for", "bg", "no_data_fun", "icon_white", "wlayout",
-      "design", "around", "fps", "night_rate", "pause_dim", "hour12", "fahrenheit",
-      "brightness", "night.on", "night.from_min", "night.to_min", "night.brightness"};
+  const std::vector<std::string> all(std::begin(kSettingNames), std::end(kSettingNames));  // contract order
   respond(fd, 200, json_ok_changed(all));
   return true;
 }
@@ -1026,6 +1129,9 @@ inline bool route_reset(int fd, const char *head) {
 // GET /api/security/host — session-gated reveal of the geekmagic-hacs host
 // string. (The frozen contract line shows {"host":...}; the task 2b brief
 // specifies {"ok":true,"host":...} — json_ok_host; the page reads either.)
+// The host string carries the plaintext password, so a session is as good as
+// the password while it lives: sessions expire (1 h idle / 24 h), and a
+// password change or the HA reset button revokes the others.
 inline bool route_host(int fd, const char *head) {
   if (!require_session(fd, head)) return true;
   respond(fd, 200, json_ok_host(host_string(geekdisp::nvs_read_password())));
@@ -1048,10 +1154,11 @@ inline bool route_logout_all(int fd, const char *head) {
 // POST /api/security/password {"current","new","confirm"} — session-gated.
 // Order per the brief: current constant-time vs NVS (401 bad_current);
 // validate_password(new) (400 bad_password); new != confirm (400
-// confirm_mismatch); else persist + rebuild S.auth under S.lock and answer
+// confirm_mismatch); else persist + rebuild S.auth under S.lock, revoke every
+// OTHER session (the caller stays signed in), and answer
 // {"ok":true,"host":"admin:<new>@<ip>"} (the host carries the NEW password so
 // the page can copy it immediately). An NVS write failure answers 400
-// bad_request and leaves the old credential in place.
+// bad_request and leaves the old credential and every session in place.
 inline bool route_password(int fd, const char *head, const char *&pre, size_t &pre_len) {
   if (!require_session(fd, head)) return true;
   std::string body;
@@ -1082,8 +1189,23 @@ inline bool route_password(int fd, const char *head, const char *&pre, size_t &p
     respond(fd, 400, json_err(slug::kBadRequest));
     return true;
   }
+  const std::string tok = parse_cookie(geekdisp::header(head, "Cookie"), kCookieName);
+  xSemaphoreTake(G.lock, portMAX_DELAY);
+  sessions_revoke_except(G.sessions, tok.c_str());
+  xSemaphoreGive(G.lock);
   respond(fd, 200, json_ok_host(host_string(nw)));
   return true;
+}
+
+// Revokes every web session after the password was reset to the display key
+// outside the web UI (the Home Assistant "Reset web password" button: the
+// yaml calls this after a successful geekdisp::reset_password()). Runs on
+// the LOOP task; G.sessions is guarded by G.lock. A no-op before init().
+inline void on_password_reset() {
+  if (G.lock == nullptr) return;
+  xSemaphoreTake(G.lock, portMAX_DELAY);
+  sessions_revoke_all(G.sessions);
+  xSemaphoreGive(G.lock);
 }
 
 // ---------------------------------------------------------------------------
@@ -1092,29 +1214,31 @@ inline bool route_password(int fd, const char *head, const char *&pre, size_t &p
 // same translation unit, include-guarded).
 // ---------------------------------------------------------------------------
 
-// GET /api/wifi — {"current_ssid":…,"ap_ssid":"SD-Pro-Clock","ap_password":…}.
-// current_ssid: esp_wifi_get_config with the BOUNDED copy pattern — the 32-byte
-// config field is NOT NUL-guaranteed when the ssid is exactly 32 chars (task
-// 3c report §2); same pattern as the yaml interval's status snapshot. If the
-// radio is down/not started the ssid is "" (the contract's empty shape).
-// ap_ssid: hardcoded to match the yaml's wifi:ap block (ssid "SD-Pro-Clock");
-// the yaml is not webui's to read, so the coupling is by comment only — change
-// BOTH together. ap_password: G.ap_password (set once by init() from the yaml
+// GET /api/wifi — {"current_ssid":…,"connected":…,"ap_ssid":"SD-Pro-Clock",
+// "ap_password":…}. current_ssid: the SSID of the access point the station is
+// associated with right now, "" when not associated (G.status.wifi_ssid, which
+// the yaml interval fills from esp_wifi_sta_get_ap_info — NOT the configured
+// SSID, which would show a network the clock is failing to join); connected:
+// G.status.wifi_connected. ap_ssid: kApSsid, hardcoded to match the yaml's
+// wifi:ap block (ssid "SD-Pro-Clock"); the yaml is not webui's to read, so the
+// coupling is by comment only — change BOTH together. ap_password: G.ap_password (set once by init() from the yaml
 // secret; a program-lived literal — plan D6 passes it for exactly this route).
 inline bool route_wifi_get(int fd, const char *head) {
   if (!require_session(fd, head)) return true;
   char ssid[33];
-  ssid[0] = 0;
-  wifi_config_t wc{};
-  if (esp_wifi_get_config(WIFI_IF_STA, &wc) == ESP_OK) {
-    size_t n = 0;
-    while (n < 32 && wc.sta.ssid[n] != 0) n++;
-    memcpy(ssid, wc.sta.ssid, n);
-    ssid[n] = 0;
-  }
+  bool connected;
+  xSemaphoreTake(G.lock, portMAX_DELAY);
+  memcpy(ssid, G.status.wifi_ssid, sizeof(ssid));
+  connected = G.status.wifi_connected.load();
+  xSemaphoreGive(G.lock);
+  ssid[32] = 0;  // defensive: the writer NUL-terminates
   std::string out = "{\"current_ssid\":\"";
   out += json_escape(std::string(ssid));
-  out += "\",\"ap_ssid\":\"SD-Pro-Clock\",\"ap_password\":\"";
+  out += "\",\"connected\":";
+  out += connected ? "true" : "false";
+  out += ",\"ap_ssid\":\"";
+  out += json_escape(kApSsid);
+  out += "\",\"ap_password\":\"";
   out += json_escape(G.ap_password != nullptr ? G.ap_password : "");
   out += "\"}";
   respond(fd, 200, out);
@@ -1156,8 +1280,8 @@ inline bool route_wifi_scan(int fd, const char *head) {
     // Scan failure (ESP_FAIL / ESP_ERR_WIFI_STATE while the driver is
     // connecting / radio not up) -> 409 {"ok":false,"error":"busy"}. The
     // frozen contract lists no scan error; "busy" is the contract's existing
-    // busy slug (409 on /api/firmware) and 409 is its natural code — the page
-    // shows its generic inline error (task 4 brief: document the choice).
+    // busy slug and 409 its natural code — the page shows its generic inline
+    // error (task 4 brief: document the choice).
     respond(fd, 409, json_err(slug::kBusy));
     return true;
   }
@@ -1259,7 +1383,7 @@ inline bool route_wifi_join(int fd, const char *head, const char *&pre, size_t &
     return true;                                    // always sends both fields)
   }
   if (!validate_ssid(ssid.data(), ssid.size())) {
-    respond(fd, 400, json_err("bad_ssid"));  // literal slug (T2a ruling: not a constant)
+    respond(fd, 400, json_err(slug::kBadSsid));
     return true;
   }
   if (!validate_wifi_password(pw.data(), pw.size())) {
@@ -1289,7 +1413,7 @@ inline bool route_wifi_join(int fd, const char *head, const char *&pre, size_t &
   // becomes App.get_config_version_hash() the moment a `sta:` block is ever added
   // to the yaml (wifi_component.cpp), which would orphan these saved settings.
   if (esphome::wifi::global_wifi_component == nullptr) {
-    respond(fd, 503, json_err("unavailable"));  // defensive; cannot happen post-setup
+    respond(fd, 503, json_err(slug::kUnavailable));  // defensive; cannot happen post-setup
     return true;
   }
   respond(fd, 200, json_ok_restarting());  // respond BEFORE staging (the loop reboots after)
@@ -1316,10 +1440,12 @@ inline bool route_wifi_join(int fd, const char *head, const char *&pre, size_t &
 // with HEAP buffers (the plan D3 shared 2 KB static buffer is geekdisp's and
 // is not reachable from here; no new static RAM), and with a SLIDING tail
 // buffer instead of handle_upload's read-back-from-flash trick (the OTA
-// target cannot be read back mid-write the way the ring can).
+// target cannot be read back mid-write the way the ring can). The stream
+// state machine itself is webui_logic::ota_stream (host-tested); this route
+// supplies the socket + esp_ota_* calls and maps its result to a response.
 //
 // ABORT-PATH MAP (every failure -> what the device does):
-//   no boundary / no Content-Length / headers oversized / not field "file"
+//   no/invalid boundary / no Content-Length / headers oversized / not field "file"
 //       -> 400 bad_request; OTA never opened; device unchanged.
 //   Content-Length > partition size + kOtaBodySlack -> 413 too_large BEFORE
 //       writing anything; OTA never opened; device unchanged. (The body
@@ -1332,7 +1458,7 @@ inline bool route_wifi_join(int fd, const char *head, const char *&pre, size_t &
 //       HTTP error); OTA aborted where opened; device unchanged.
 //   first file byte != 0xE9 -> 400 bad_image; checked BEFORE esp_ota_begin
 //       when phase 1 buffered file bytes (the common case — a bad file never
-//       erases the partition); when phase 1 ended exactly at the header
+//       touches the partition); when phase 1 ended exactly at the header
 //       boundary the check runs after the first read (the OTA is already open
 //       -> esp_ota_abort; otadata untouched).
 //   client disconnect mid-stream -> esp_ota_abort; NO response (socket dead);
@@ -1352,33 +1478,58 @@ inline bool route_wifi_join(int fd, const char *head, const char *&pre, size_t &
 //       unselected slot.
 //   success -> respond {"ok":true,"restarting":true} FIRST, then reboot_req
 //       (the loop reboots ~100 ms later).
-// 409 busy is NOT used by design: the server is single-connection, so a
-//   second upload can never be in flight (the contract lists it; unused).
+// Statuses: 200, 400 bad_request / bad_image, 401, 413 too_large, 503
+// update_failed. Early error replies are sent before the body is consumed;
+// geekdisp drains the unread request bytes before closing, so they reach
+// the client instead of being lost to a TCP reset.
 //
 // ROLLBACK STORY (task 4 brief): CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y in
-// this build's sdkconfig. ESPHome's arch_init() calls
-// esp_ota_mark_app_valid_cancel_rollback() at EVERY boot (safe mode /
-// enable_ota_rollback is NOT enabled — the yaml line is commented out), so
-// (a) the running app is always in the confirmed state and esp_ota_begin
-//     cannot fail with ESP_ERR_OTA_ROLLBACK_INVALID_STATE, and (b) after the
-//     reboot the new image marks itself valid and stays; an image too broken
-//     to reach arch_init() is rolled back by the bootloader. Rollback is the
-//     SECOND safety net — esp_ota_end validation is the first.
+// this build's sdkconfig and USE_OTA_ROLLBACK is defined (ESPHome's ota
+// component), so ESPHome's arch_init() does NOT mark the running app valid
+// (esp32/hal.cpp); the safe_mode component marks it valid once the boot
+// has run for boot_is_good_after (default 60 s). Consequences:
+//  (a) for the first ~60 s after booting a NEWLY flashed image the running
+//      app is ESP_OTA_IMG_PENDING_VERIFY and esp_ota_begin fails with
+//      ESP_ERR_OTA_ROLLBACK_INVALID_STATE -> this route answers 503
+//      update_failed (nothing written; retry a minute later). After a
+//      normal boot (or once confirmed) begin works;
+//  (b) after the reboot the new image stays pending until safe_mode
+//      confirms it; an image that crashes or reboots before then is rolled
+//      back by the bootloader. Rollback is the SECOND safety net —
+//      esp_ota_end validation is the first.
 // ---------------------------------------------------------------------------
+
+// webui_logic::ota_stream's IO: the socket (through geekdisp::read_some, so
+// the header-read leftovers come first) and the esp_ota_* calls.
+struct OtaIo {
+  int fd;
+  const char *&pre;
+  size_t &pre_len;
+  const esp_partition_t *next;
+  esp_ota_handle_t ota{0};
+  int read(uint8_t *dst, size_t cap) { return geekdisp::read_some(fd, dst, cap, pre, pre_len); }
+  // OTA_WITH_SEQUENTIAL_WRITES: esp_ota_write erases each sector just ahead
+  // of the data instead of esp_ota_begin erasing the whole 1.25 MB slot up
+  // front (seconds of flash erase on this server task while nothing streams);
+  // the uploads are strictly sequential, which is what the mode requires.
+  bool begin() { return esp_ota_begin(next, OTA_WITH_SEQUENTIAL_WRITES, &ota) == ESP_OK; }
+  bool write(const uint8_t *p, size_t n) { return esp_ota_write(ota, p, n) == ESP_OK; }
+  bool end() { return esp_ota_end(ota) == ESP_OK; }  // frees the handle either way
+  void abort() { esp_ota_abort(ota); }
+};
 
 inline bool route_firmware(int fd, const char *head, const char *&pre, size_t &pre_len) {
   if (!require_session(fd, head)) return true;
 
-  // Multipart pre-checks (mirror geekdisp::handle_upload).
-  const std::string ctype = geekdisp::header(head, "Content-Type");
-  size_t bpos = ctype.find("boundary=");
-  if (bpos == std::string::npos) {
+  // Multipart pre-checks (mirror geekdisp::handle_upload). mp_boundary is
+  // geekdisp's parameter parser ("" when missing/invalid; quotes stripped,
+  // ends at ';' or whitespace); the stream searches for "\r\n--<boundary>".
+  const std::string bparam = geekdisp::mp_boundary(geekdisp::header(head, "Content-Type"));
+  if (bparam.empty()) {
     respond(fd, 400, json_err(slug::kBadRequest));  // not a multipart upload
     return true;
   }
-  std::string boundary = "\r\n--" + ctype.substr(bpos + 9);
-  if (boundary.size() > 4 && boundary.back() == '"') boundary.pop_back();
-  if (boundary.size() > 4 && boundary[4] == '"') boundary.erase(4, 1);
+  const std::string boundary = "\r\n--" + bparam;
 
   size_t remaining = strtoul(geekdisp::header(head, "Content-Length").c_str(), nullptr, 10);
   if (remaining == 0) {
@@ -1388,7 +1539,7 @@ inline bool route_firmware(int fd, const char *head, const char *&pre, size_t &p
 
   const esp_partition_t *next = esp_ota_get_next_update_partition(NULL);
   if (next == nullptr) {
-    respond(fd, 503, json_err("update_failed"));  // no OTA slot: device misconfig
+    respond(fd, 503, json_err(slug::kUpdateFailed));  // no OTA slot: device misconfig
     return true;
   }
   if (remaining > next->size + kOtaBodySlack) {  // 413 BEFORE writing anything (plan D7)
@@ -1402,196 +1553,37 @@ inline bool route_firmware(int fd, const char *head, const char *&pre, size_t &p
   if (chunk == nullptr || tail == nullptr) {
     free(chunk);
     free(tail);
-    respond(fd, 503, json_err("update_failed"));
+    respond(fd, 503, json_err(slug::kUpdateFailed));
     return true;
   }
 
-  // do-while(false) = ONE exit point: every path below lands on the abort
-  // guard + the two frees before returning.
-  esp_ota_handle_t ota = 0;
-  bool ota_open = false;  // esp_ota_begin succeeded; the guard aborts if set
-  do {
-    // ---- Phase 1: part headers (mirror handle_upload step 1) — read until
-    // the blank line; file bytes may already be in the buffer.
-    size_t have = 0;
-    const uint8_t *data = nullptr;  // first file byte
-    while (data == nullptr) {
-      if (have == kOtaChunkSize || remaining == 0) {
-        respond(fd, 400, json_err(slug::kBadRequest));  // headers oversized / truncated
-        break;
-      }
-      const size_t want = (kOtaChunkSize - have < remaining) ? (kOtaChunkSize - have) : remaining;
-      const int n = geekdisp::read_some(fd, chunk + have, want, pre, pre_len);
-      if (n <= 0) break;  // client gone before the headers: nothing opened
-      have += (size_t) n;
-      remaining -= (size_t) n;
-      const auto *e = (const uint8_t *) memmem(chunk, have, "\r\n\r\n", 4);
-      if (e != nullptr) data = e + 4;
-    }
-    if (data == nullptr) break;  // socket dead: OTA not opened, no reply possible
-
-    // The part must be the "file" field (the page's FormData: name="file").
-    if (memmem(chunk, (size_t) (data - chunk), "name=\"file\"", 11) == nullptr) {
-      respond(fd, 400, json_err(slug::kBadRequest));
-      break;
-    }
-
-    // ---- Phase 2: image magic BEFORE opening the OTA — the first file byte
-    // must be 0xE9 (ESP image magic), so a bad file never erases the partition.
-    size_t count = have - (size_t) (data - chunk);  // file bytes already buffered
-    if (count > 0 && chunk[data - chunk] != 0xE9) {
-      respond(fd, 400, json_err(slug::kBadImage));
-      break;
-    }
-    memmove(chunk, data, count);  // file bytes to chunk[0..count)
-
-    // ---- Phase 3: open the OTA update. OTA_SIZE_UNKNOWN erases the whole
-    // target partition up front (the exact file size is unknown until the
-    // closing boundary streams by; the one-time erase is negligible next to
-    // the TCP transfer). Rollback: the running app is marked valid at every
-    // boot (see the block comment), so begin cannot hit
-    // ESP_ERR_OTA_ROLLBACK_INVALID_STATE.
-    if (esp_ota_begin(next, OTA_SIZE_UNKNOWN, &ota) != ESP_OK) {
-      respond(fd, 503, json_err("update_failed"));
-      break;
-    }
-    ota_open = true;
-
-    // ---- Phase 4: stream. Invariant: chunk[0..m) holds the UNPROCESSED
-    // bytes (the sliding tail copied to the front + the fresh read);
-    // committed counts the file bytes already written to OTA; the closing
-    // boundary can only straddle the processed/unprocessed edge if it starts
-    // within the last (boundary size - 1) <= ~77 bytes of the stream so far,
-    // and the tail keeps the last min(m, kOtaTailSize) >= 77 bytes — so a
-    // boundary is never missed, and committing chunk[0..m-keep) is safe
-    // whenever the search over the whole unprocessed region found none.
-    size_t committed = 0;
-    size_t m = count;
-    size_t tlen = 0;
-    bool magic_checked = (count > 0);  // phase 2 checked the first byte
-    bool finished = false;
-    while (!finished) {
-      // a) closing boundary in the unprocessed region? ("\r\n--<boundary>"
-      //    matches the closing delimiter's prefix; the trailing "--" + CRLF
-      //    after the match is delimiter overhead, not file data. A false
-      //    positive inside image data is astronomically unlikely (browser-
-      //    random boundary) AND safe: it truncates the file, esp_ota_end
-      //    rejects the truncated image, and the route aborts + 400s.)
-      const auto *b = (m > 0) ? (const uint8_t *) memmem(chunk, m, boundary.data(), boundary.size())
-                              : nullptr;
-      if (b != nullptr) {
-        const size_t take = (size_t) (b - chunk);
-        if (take > 0) {
-          if (esp_ota_write(ota, chunk, take) != ESP_OK) {
-            esp_ota_abort(ota);
-            ota_open = false;
-            respond(fd, 503, json_err("update_failed"));
-            finished = true;
-            break;
-          }
-          committed += take;
-        }
-        // b) the file is complete: committed == the exact file length.
-        if (committed == 0) {
-          esp_ota_abort(ota);
-          ota_open = false;
-          respond(fd, 400, json_err(slug::kBadImage));  // empty file
-          finished = true;
-          break;
-        }
-        if (committed > next->size) {  // a file within the CL pre-check's slack
-          esp_ota_abort(ota);
-          ota_open = false;
-          respond(fd, 413, json_err(slug::kTooLarge));
-          finished = true;
-          break;
-        }
-        // c) validate the image. esp_ota_end FREES the handle regardless of
-        //    its result (esp_ota_ops.h) — a failed end needs NO abort; the
-        //    partial image stays in the update partition and otadata still
-        //    selects the current app, so the device keeps booting it.
-        if (esp_ota_end(ota) != ESP_OK) {
-          ota_open = false;
-          respond(fd, 400, json_err(slug::kBadImage));
-          finished = true;
-          break;
-        }
-        ota_open = false;  // handle consumed by esp_ota_end
-        // d) ONLY now commit the boot switch: respond FIRST, then the reboot
-        //    request (the loop reboots ~100 ms later; the client always gets
-        //    the response — same pattern as /api/system/restart).
-        if (esp_ota_set_boot_partition(next) != ESP_OK) {
-          respond(fd, 503, json_err("update_failed"));  // written but NOT selected
-          finished = true;                              // -> current firmware boots
-          break;
-        }
-        respond(fd, 200, json_ok_restarting());
-        geekdisp::S.reboot_req = true;
-        finished = true;
-        break;
-      }
-      // e) no boundary: commit the safe prefix, keep the sliding tail.
-      const size_t keep = (m < kOtaTailSize) ? m : kOtaTailSize;
-      const size_t commit = m - keep;
-      if (commit > 0) {
-        if (esp_ota_write(ota, chunk, commit) != ESP_OK) {
-          esp_ota_abort(ota);
-          ota_open = false;
-          respond(fd, 503, json_err("update_failed"));
-          finished = true;
-          break;
-        }
-        committed += commit;
-        if (committed > next->size) {  // defensive (see above)
-          esp_ota_abort(ota);
-          ota_open = false;
-          respond(fd, 413, json_err(slug::kTooLarge));
-          finished = true;
-          break;
-        }
-      }
-      memcpy(tail, chunk + commit, keep);
-      tlen = keep;
-      m = 0;
-      // f) read the next chunk: tail to the chunk front, then fresh bytes.
-      if (remaining == 0) {
-        // Body exhausted without a closing boundary: truncated/malformed.
-        esp_ota_abort(ota);
-        ota_open = false;
-        respond(fd, 400, json_err(slug::kBadImage));
-        finished = true;
-        break;
-      }
-      if (tlen > 0) memcpy(chunk, tail, tlen);
-      const size_t cap = (kOtaChunkSize - tlen < remaining) ? (kOtaChunkSize - tlen) : remaining;
-      const int n = geekdisp::read_some(fd, chunk + tlen, cap, pre, pre_len);
-      if (n <= 0) {
-        // Interrupted upload: abort, NEVER commit, no reply (socket dead).
-        esp_ota_abort(ota);
-        ota_open = false;
-        finished = true;
-        break;
-      }
-      remaining -= (size_t) n;
-      m = tlen + (size_t) n;
-      // g) magic check for the phase-1-ended-exactly-at-the-header case:
-      //    chunk[0] is the first file byte (the tail was empty).
-      if (!magic_checked) {
-        magic_checked = true;
-        if (chunk[0] != 0xE9) {
-          esp_ota_abort(ota);
-          ota_open = false;
-          respond(fd, 400, json_err(slug::kBadImage));
-          finished = true;
-          break;
-        }
-      }
-      // loop: process the new chunk[0..m) at (a)
-    }
-  } while (false);
-  if (ota_open) esp_ota_abort(ota);  // defensive: no path should leave it open
+  // Early checks passed: answer a client's Expect: 100-continue, then lift
+  // geekdisp's per-connection deadline (which bounds every other request)
+  // for this upload only — the body takes minutes over this link.
+  geekdisp::expect_continue(fd, head);
+  geekdisp::extend_deadline_ms(180000);
+  OtaIo io{fd, pre, pre_len, next};
+  const int res = ota_stream(io, boundary, remaining, next->size, chunk, kOtaChunkSize, tail, kOtaTailSize);
   free(chunk);
   free(tail);
+  switch (res) {
+    case kOtaOk:
+      // ONLY now commit the boot switch: respond FIRST, then the reboot
+      // request (the loop reboots ~100 ms later; the client always gets the
+      // response — same pattern as /api/system/restart).
+      if (esp_ota_set_boot_partition(next) != ESP_OK) {
+        respond(fd, 503, json_err(slug::kUpdateFailed));  // written but NOT selected
+        break;                                            // -> current firmware boots
+      }
+      respond(fd, 200, json_ok_restarting());
+      geekdisp::S.reboot_req = true;
+      break;
+    case kOtaBadRequest: respond(fd, 400, json_err(slug::kBadRequest)); break;
+    case kOtaBadImage: respond(fd, 400, json_err(slug::kBadImage)); break;
+    case kOtaTooLarge: respond(fd, 413, json_err(slug::kTooLarge)); break;
+    case kOtaUpdateFailed: respond(fd, 503, json_err(slug::kUpdateFailed)); break;
+    default: break;  // kOtaDisconnected: socket dead, no reply possible
+  }
   return true;
 }
 
@@ -1606,8 +1598,8 @@ inline bool route_firmware(int fd, const char *head, const char *&pre, size_t &p
 //
 //   GET  /                          route_page          (no auth — the page has no secrets)
 //   GET  /favicon.ico               route_favicon       (no auth)
-//   POST /api/login                 route_login         (no auth — lockout applies)
-//   POST /api/recover               route_recover       (no auth — 10 s rate limit)
+//   POST /api/login                 route_login         (no auth — JSON only, per-IP + global lockout)
+//   POST /api/recover               route_recover       (no auth — JSON only, 60 s rate limit)
 //   GET  /api/status                route_status        (session)
 //   GET  /api/settings              route_settings_get  (session)
 //   POST /api/settings              route_settings_post (session)
@@ -1628,6 +1620,32 @@ inline bool route_firmware(int fd, const char *head, const char *&pre, size_t &p
 //
 // Method mismatches on known web paths (e.g. GET /api/login) fall through to
 // Basic auth + 404 — the contract defines no 405.
+//
+// Every matched route first passes web_gate (DNS-rebinding / cross-site
+// defence, webui_logic section 10): a Host that is not missing, an IPv4
+// literal, <App name> or <App name>.local -> 403 bad_host; a POST whose
+// Origin header is present but names another authority than Host -> 403
+// bad_origin.
+
+// true = rejected (the 403 is already sent).
+inline bool web_gate(int fd, const char *head, bool post) {
+  const std::string host = geekdisp::header(head, "Host");
+  const esphome::StringRef app = esphome::App.get_name();
+  const std::string_view app_name = app.empty() ? std::string_view() : std::string_view(app.c_str(), app.size());
+  if (!host_allowed(host, app_name)) {
+    respond(fd, 403, json_err(slug::kBadHost));
+    return true;
+  }
+  if (post) {
+    const std::string origin = geekdisp::header(head, "Origin");
+    if (!origin.empty() && !origin_matches_host(origin, host)) {
+      respond(fd, 403, json_err(slug::kBadOrigin));
+      return true;
+    }
+  }
+  return false;
+}
+
 inline bool handle_web(int fd, const char *head, const char *pre, size_t pre_len) {
   char method[8] = {0}, target[160] = {0};
   if (sscanf(head, "%7s %159s", method, target) != 2) return false;  // geekdisp answers 400
@@ -1637,25 +1655,26 @@ inline bool handle_web(int fd, const char *head, const char *pre, size_t pre_len
   const bool get = strcmp(method, "GET") == 0;
   const bool post = strcmp(method, "POST") == 0;
 
-  if (path == "/" && get) return route_page(fd);
-  if (path == "/favicon.ico" && get) return route_favicon(fd);
-  if (path == "/api/login" && post) return route_login(fd, head, pre, pre_len);
-  if (path == "/api/recover" && post) return route_recover(fd);
-  if (path == "/api/status" && get) return route_status(fd, head);
-  if (path == "/api/settings" && get) return route_settings_get(fd, head);
-  if (path == "/api/settings" && post) return route_settings_post(fd, head, pre, pre_len);
-  if (path == "/api/weather" && get) return route_weather(fd, head);
-  if (path == "/api/system/restart" && post) return route_restart(fd, head);
-  if (path == "/api/system/backup" && get) return route_backup(fd, head);
-  if (path == "/api/system/restore" && post) return route_restore(fd, head, pre, pre_len);
-  if (path == "/api/system/reset" && post) return route_reset(fd, head);
-  if (path == "/api/security/host" && get) return route_host(fd, head);
-  if (path == "/api/security/logout_all" && post) return route_logout_all(fd, head);
-  if (path == "/api/security/password" && post) return route_password(fd, head, pre, pre_len);
-  if (path == "/api/wifi" && get) return route_wifi_get(fd, head);
-  if (path == "/api/wifi/scan" && post) return route_wifi_scan(fd, head);
-  if (path == "/api/wifi/join" && post) return route_wifi_join(fd, head, pre, pre_len);
-  if (path == "/api/firmware" && post) return route_firmware(fd, head, pre, pre_len);
+  if (path == "/" && get) return web_gate(fd, head, post) || route_page(fd, head);
+  if (path == "/favicon.ico" && get) return web_gate(fd, head, post) || route_favicon(fd);
+  if (path == "/api/login" && post) return web_gate(fd, head, post) || route_login(fd, head, pre, pre_len);
+  if (path == "/api/recover" && post) return web_gate(fd, head, post) || route_recover(fd, head);
+  if (path == "/api/status" && get) return web_gate(fd, head, post) || route_status(fd, head);
+  if (path == "/api/settings" && get) return web_gate(fd, head, post) || route_settings_get(fd, head);
+  if (path == "/api/settings" && post) return web_gate(fd, head, post) || route_settings_post(fd, head, pre, pre_len);
+  if (path == "/api/weather" && get) return web_gate(fd, head, post) || route_weather(fd, head);
+  if (path == "/api/system/restart" && post) return web_gate(fd, head, post) || route_restart(fd, head);
+  if (path == "/api/system/backup" && get) return web_gate(fd, head, post) || route_backup(fd, head);
+  if (path == "/api/system/restore" && post) return web_gate(fd, head, post) || route_restore(fd, head, pre, pre_len);
+  if (path == "/api/system/reset" && post) return web_gate(fd, head, post) || route_reset(fd, head);
+  if (path == "/api/security/host" && get) return web_gate(fd, head, post) || route_host(fd, head);
+  if (path == "/api/security/logout_all" && post) return web_gate(fd, head, post) || route_logout_all(fd, head);
+  if (path == "/api/security/password" && post)
+    return web_gate(fd, head, post) || route_password(fd, head, pre, pre_len);
+  if (path == "/api/wifi" && get) return web_gate(fd, head, post) || route_wifi_get(fd, head);
+  if (path == "/api/wifi/scan" && post) return web_gate(fd, head, post) || route_wifi_scan(fd, head);
+  if (path == "/api/wifi/join" && post) return web_gate(fd, head, post) || route_wifi_join(fd, head, pre, pre_len);
+  if (path == "/api/firmware" && post) return web_gate(fd, head, post) || route_firmware(fd, head, pre, pre_len);
   return false;  // not a web route: SD_PRO / Basic auth / 404 as before
 }
 
