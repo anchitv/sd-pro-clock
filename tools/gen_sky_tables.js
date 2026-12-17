@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /* Dumps every flash table of the approved preview engine (previews/src/sky/engine.js)
-   into a C header (sky_tables.h), so the clock renders the same textures.
+   into a C header (components/sd_pro_clock/sky_tables.h), so the clock renders the
+   same textures.
    The engine builds its tables at "build time" in JS; we run it unchanged and capture
    the arrays, then emit them as const C arrays. Run: node tools/gen_sky_tables.js */
 'use strict';
@@ -10,7 +11,7 @@ const os = require('os');
 
 const ROOT = path.join(__dirname, '..');
 const ENGINE_JS = path.join(ROOT, 'previews', 'src', 'sky', 'engine.js');
-const OUT = path.join(ROOT, 'sky_tables.h');
+const OUT = path.join(ROOT, 'components', 'sd_pro_clock', 'sky_tables.h');
 
 // engine.js keeps its tables module-local. Run its source plus a capture footer in
 // one scope so we can read every array it built.

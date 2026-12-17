@@ -9,9 +9,9 @@ are their own; they do not set the licence of the rest of the project.
 
 TJpgDec (Tiny JPEG Decompressor) R0.03
 --------------------------------------
-Files: tjpgd/tjpgd.c, tjpgd/tjpgd.h, tjpgd/tjpgdcnf.h
+Files: components/tjpgd/tjpgd.c, components/tjpgd/tjpgd.h, components/tjpgd/tjpgdcnf.h
 Author: ChaN (http://elm-chan.org/fsw/tjpgd/)
-Licence (from tjpgd/tjpgd.c, reproduced as the licence requires):
+Licence (from components/tjpgd/tjpgd.c, reproduced as the licence requires):
 
   TJpgDec - Tiny JPEG Decompressor R0.03                      (C)ChaN, 2021
 
@@ -29,8 +29,8 @@ Licence (from tjpgd/tjpgd.c, reproduced as the licence requires):
 
 Material Design Icons
 ---------------------
-Files: icons_data.h (14 weather icons rasterised by tools/gen_icons.py from the
-paths in previews/weather-icons.html)
+Files: components/sd_pro_clock/icons_data.h (14 weather icons rasterised by
+tools/gen_icons.py from the paths in previews/weather-icons.html)
 Source: Material Design Icons by Pictogrammers (https://pictogrammers.com/library/mdi/)
 Licence: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0);
 see https://pictogrammers.com/docs/general/license/

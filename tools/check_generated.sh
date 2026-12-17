@@ -3,11 +3,11 @@
 #
 #   tools/check_generated.sh
 #
-#   web/web_page.h            tools/gen_web_page.py web/index.html
-#   icons_data.h              tools/gen_icons.py (previews/weather-icons.html)
-#   sky_tables.h              tools/gen_sky_tables.js (previews/src/sky/engine.js)
-#   repartition/new_ptable.h  tools/ptable_to_header.py, fed the partition table
-#                             ESP-IDF's gen_esp32part.py builds from partitions.csv
+#   components/sd_pro_clock/web_page.h        tools/gen_web_page.py web/index.html
+#   components/sd_pro_clock/icons_data.h      tools/gen_icons.py (previews/weather-icons.html)
+#   components/sd_pro_clock/sky_tables.h      tools/gen_sky_tables.js (previews/src/sky/engine.js)
+#   components/sd_pro_repartition/new_ptable.h  tools/ptable_to_header.py, fed the partition
+#                             table ESP-IDF's gen_esp32part.py builds from partitions.csv
 #   tests/fixtures/geekdisp/c422.jpg  tools/enc422.py <out> 240 232
 #
 # Every generator writes into a temporary directory (gen_icons.py and
@@ -47,56 +47,58 @@ gen_failed() {
   FAIL=1
 }
 
-# web/web_page.h
+# components/sd_pro_clock/web_page.h
+C=components/sd_pro_clock
 echo "== gen_web_page.py"
 if python3 -B tools/gen_web_page.py web/index.html "$TMP/web_page.h"; then
-  compare web/web_page.h web/web_page.h "$TMP/web_page.h"
+  compare $C/web_page.h $C/web_page.h "$TMP/web_page.h"
 else
-  gen_failed web/web_page.h
+  gen_failed $C/web_page.h
 fi
 
-# icons_data.h and sky_tables.h: generators write to <their root>/..., so give
-# them a root of their own with just their inputs
+# icons_data.h and sky_tables.h: generators write to <their root>/$C/..., so
+# give them a root of their own with just their inputs
 G="$TMP/root"
-mkdir -p "$G/tools" "$G/previews"
+mkdir -p "$G/tools" "$G/previews" "$G/$C"
 cp tools/gen_icons.py tools/gen_sky_tables.js "$G/tools/"
 cp previews/weather-icons.html "$G/previews/"
 cp -R previews/src "$G/previews/"
 
 echo "== gen_icons.py"
 if python3 -B "$G/tools/gen_icons.py" > "$TMP/gen_icons.log" 2>&1; then
-  compare icons_data.h icons_data.h "$G/icons_data.h"
+  compare $C/icons_data.h $C/icons_data.h "$G/$C/icons_data.h"
 else
   cat "$TMP/gen_icons.log"
-  gen_failed icons_data.h
+  gen_failed $C/icons_data.h
 fi
 
 echo "== gen_sky_tables.js"
 if command -v node >/dev/null 2>&1; then
   if TMPDIR="$TMP" node "$G/tools/gen_sky_tables.js"; then
-    compare sky_tables.h sky_tables.h "$G/sky_tables.h"
+    compare $C/sky_tables.h $C/sky_tables.h "$G/$C/sky_tables.h"
   else
-    gen_failed sky_tables.h
+    gen_failed $C/sky_tables.h
   fi
 else
-  SUMMARY+=("FAIL  sky_tables.h: node not found")
+  SUMMARY+=("FAIL  $C/sky_tables.h: node not found")
   FAIL=1
 fi
 
-# repartition/new_ptable.h
+# components/sd_pro_repartition/new_ptable.h
+R=components/sd_pro_repartition
 echo "== ptable_to_header.py"
 if [ -z "${IDF:-}" ]; then
   IDF="$(ls -d "$HOME"/.cache/esphome/idf/frameworks/* 2>/dev/null | sort -V | tail -n 1)"
 fi
 GEN_PART="${IDF:-}/components/partition_table/gen_esp32part.py"
 if [ ! -f "$GEN_PART" ]; then
-  SUMMARY+=("FAIL  repartition/new_ptable.h: gen_esp32part.py not found (set IDF=<esp-idf dir>)")
+  SUMMARY+=("FAIL  $R/new_ptable.h: gen_esp32part.py not found (set IDF=<esp-idf dir>)")
   FAIL=1
 elif python3 -B "$GEN_PART" --quiet --flash-size 4MB partitions.csv "$TMP/partition-table.bin" \
     && python3 -B tools/ptable_to_header.py "$TMP/partition-table.bin" "$TMP/new_ptable.h"; then
-  compare repartition/new_ptable.h repartition/new_ptable.h "$TMP/new_ptable.h"
+  compare $R/new_ptable.h $R/new_ptable.h "$TMP/new_ptable.h"
 else
-  gen_failed repartition/new_ptable.h
+  gen_failed $R/new_ptable.h
 fi
 
 # tests/fixtures/geekdisp/c422.jpg (the other fixtures come from ffmpeg: not checked)

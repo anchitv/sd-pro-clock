@@ -36,7 +36,7 @@
 #include <nvs.h>  // web password storage (NVS namespace "clockweb")
 #include "esphome/components/display/display.h"
 #include "esphome/core/log.h"
-#include "tjpgd/tjpgd.h"
+#include "esphome/components/tjpgd/tjpgd.h"
 
 namespace geekdisp {
 

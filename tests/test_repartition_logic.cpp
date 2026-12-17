@@ -1,8 +1,9 @@
-// Host-side tests for repartition/repartition_logic.h, fed the real repartition/new_ptable.h.
+// Host-side tests for components/sd_pro_repartition/repartition_logic.h, fed the real
+// components/sd_pro_repartition/new_ptable.h.
 //
 // Run all project tests with tools/run_tests.sh. Directly, from the project root (any C++20 compiler;
 // `zig c++` works where there is no g++/clang++):
-//   c++ -std=gnu++20 -Wall -Wextra -Werror -fsanitize=undefined -I repartition tests/test_repartition_logic.cpp -o "$TMPDIR/repartition_test" && "$TMPDIR/repartition_test"
+//   c++ -std=gnu++20 -Wall -Wextra -Werror -fsanitize=undefined -I components/sd_pro_repartition tests/test_repartition_logic.cpp -o "$TMPDIR/repartition_test" && "$TMPDIR/repartition_test"
 
 #include "new_ptable.h"
 #include "repartition_logic.h"

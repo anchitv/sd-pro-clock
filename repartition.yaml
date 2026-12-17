@@ -1,4 +1,4 @@
-# One-shot firmware that rewrites the flash partition table over Wi-Fi (see repartition/).
+# One-shot firmware that rewrites the flash partition table over Wi-Fi (see components/sd_pro_repartition/).
 # Upload it to the clock while the clock runs from app0; it replaces the table at 0x8000
 # with the target layout in partitions.csv and reboots. It has no display; its only entities are the status text and two recovery buttons.
 #
@@ -9,8 +9,6 @@ esphome:
   name: sd-pro-clock
   friendly_name: SD Pro Clock
   build_path: build/repartition   # relative to .esphome/, so artifacts land in .esphome/build/repartition
-  includes:
-    - repartition
   on_boot:
     priority: -100   # after the network stack is up
     then:
@@ -44,6 +42,15 @@ esp32:
       CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT: n
       # Allow esp_flash_erase_region/esp_flash_write on the partition table sector (0x8000).
       CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED: y
+
+# The rewriter's sources: the local external component components/sd_pro_repartition.
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [sd_pro_repartition]
+
+sd_pro_repartition:
 
 logger:
   level: INFO
